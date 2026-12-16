@@ -32,7 +32,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * InkGlass v5.0.0 â€” Multi-Page Notebook + Drag-Anywhere Liquid-Glass Dock + Instant Hide/Show Eye:
+ * InkGlass v5.0.0 — Multi-Page Notebook + Drag-Anywhere Liquid-Glass Dock + Instant Hide/Show Eye:
  * - Multi-Page Background Sheets (Prev / Page N/M / Next / + Page) persisted automatically as vectors
  * - Row-1 Eye toggle hides writing instantly + auto-enables scroll passthrough underneath
  * - Drag ANYWHERE on the dock (>10dp) to reposition smoothly without fighting buttons or sliders
@@ -1560,16 +1560,16 @@ class DualWindowOverlayHost(
             )
             val b = wm.currentWindowMetrics.bounds
             val lp = WindowManager.LayoutParams(
-                (b.width() * 0.92f).toInt().coerceAtMost((440 * dp).toInt()),
+                (b.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt()),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 windowType,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                 y = (22 * dp).toInt()
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
             }
             runCatching {
                 wm.addView(sheet, lp)

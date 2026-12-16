@@ -25,7 +25,7 @@ import com.dualplane.inkglass.overlay.InkAccessibilityService
 import com.dualplane.inkglass.overlay.InkOverlayService
 
 /**
- * InkGlass v5.0.0 â€” Obsidian Liquid-Glass Control Center.
+ * InkGlass v5.0.0 — Obsidian Liquid-Glass Control Center.
  * Features live tri-state Accessibility binding detection (BOUND / REBINDING / DISABLED),
  * AccessibilityStateChangeListener + service bind listeners, and instant 1-tap launch.
  */
@@ -71,7 +71,7 @@ class MainActivity : Activity() {
 
         // Header Pill
         val deviceHasStylus = hasHardwareStylus()
-        val deviceTag = "${Build.MODEL} Â· ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} Â· v6.0"
+        val deviceTag = "${Build.MODEL} · ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} · v6.2"
         root.addView(TextView(this).apply {
             text = "  $deviceTag  "
             textSize = 11.5f
@@ -96,7 +96,7 @@ class MainActivity : Activity() {
         })
 
         root.addView(TextView(this).apply {
-            text = "Multi-page vector sheets · STEM Zoom-Box · Zero-clutter hardware wake · Free-tier Circle-to-Solve AI"
+            text = "Multi-page vector sheets · STEM Zoom-Box · Zero-clutter hardware wake · Ink-Native AI Studio (7 Modes + Multi-Turn)"
             textSize = 13.5f
             setTextColor(0xFF94A3B8.toInt())
             setPadding(0, (4 * dp).toInt(), 0, (22 * dp).toInt())
@@ -142,7 +142,7 @@ class MainActivity : Activity() {
         // Primary Launch Buttons
         root.addView(makeActionButton(
             title = "Launch Full-Screen Ink",
-            subtitle = "Liquid Pen Â· Fountain Â· Laser-Straight Highlighter Â· Arrow Â· 1-Tap Scroll",
+            subtitle = "Liquid Pen · Fountain · Laser-Straight Highlighter · Arrow · 1-Tap Scroll",
             bgHex = 0xFF0EA5E9.toInt(),
             strokeHex = 0xFF38BDF8.toInt(),
             titleColor = 0xFF020617.toInt(),
@@ -162,7 +162,7 @@ class MainActivity : Activity() {
 
         // Feature Highlights Footer
         root.addView(TextView(this).apply {
-            text = "PRO GESTURES\nâ€¢ Tap DRAW / SCROLL pill -> Instant passthrough (S Pen writes while finger scrolls!)\nâ€¢ Tap Color Dot -> Continuous Size & Opacity sliders (auto-hides when drawing)\nâ€¢ Hold stroke end 0.4s -> Auto-snap Arrow, Axis-Locked Line, Circle, or Rect\nâ€¢ Long-press Edge Orb -> Toggle Draw/Scroll without expanding dock"
+            text = "PRO GESTURES\n• Tap DRAW / SCROLL pill -> Instant passthrough (S Pen writes while finger scrolls!)\n• Tap Color Dot -> Continuous Size & Opacity sliders (auto-hides when drawing)\n• Hold stroke end 0.4s -> Auto-snap Arrow, Axis-Locked Line, Circle, or Rect\n• Long-press Edge Orb -> Toggle Draw/Scroll without expanding dock"
             textSize = 12.5f
             setLineSpacing(6f, 1.0f)
             setTextColor(0xFF64748B.toInt())
@@ -170,7 +170,7 @@ class MainActivity : Activity() {
         })
 
 
-        // v6.0 Zero-Clutter Hardware Triggers Card
+        // v6.2 Zero-Clutter Hardware Triggers Card
         val trigCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
@@ -225,7 +225,7 @@ class MainActivity : Activity() {
         }
         root.addView(trigCard)
 
-        // v6.0 Free-Tier Circle-to-Solve AI Card
+        // v6.2 Ink-Native AI Studio Card
         val aiCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
@@ -240,7 +240,7 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = (18 * dp).toInt() }
         }
         aiCard.addView(TextView(this).apply {
-            text = "✦ Free-Tier Circle-to-Solve AI"
+            text = "✦ Ink-Native AI Studio"
             textSize = 14f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(0xFFC4B5FD.toInt())
@@ -332,18 +332,18 @@ class MainActivity : Activity() {
         val a11yBound = bindState == InkAccessibilityService.BindState.BOUND
 
         statusBadge.text = when {
-            a11yBound && saw -> "â—  All Pro Systems Active (Simultaneous S Pen + Finger Scroll + Composite Shot)"
-            a11yBound -> "â—  Accessibility Pro Active (Trusted Overlay + Composite Shot Ready)"
+            a11yBound && saw -> "●  All Pro Systems Active (Simultaneous S Pen + Finger Scroll + Composite Shot)"
+            a11yBound -> "●  Accessibility Pro Active (Trusted Overlay + Composite Shot Ready)"
             bindState == InkAccessibilityService.BindState.ENABLED_NOT_BOUND ->
-                "â—  Accessibility Enabled â€” Waiting for Android to bind (toggle off/on in Installed Apps if stuck)"
-            saw -> "â—  Overlay Ready Â· Enable Accessibility (Installed Apps â†’ InkGlass) for S Pen Split"
-            else -> "â—  Tap Overlay Permission or Enable A11y Pro below to unlock screen writing"
+                "●  Accessibility Enabled — Waiting for Android to bind (toggle off/on in Installed Apps if stuck)"
+            saw -> "●  Overlay Ready · Enable Accessibility (Installed Apps → InkGlass) for S Pen Split"
+            else -> "●  Tap Overlay Permission or Enable A11y Pro below to unlock screen writing"
         }
 
-        stylePill(overlayPill, if (saw) "âœ“ Overlay Ready" else "Grant Overlay", saw)
+        stylePill(overlayPill, if (saw) "✓ Overlay Ready" else "Grant Overlay", saw)
         val a11yLabel = when (bindState) {
-            InkAccessibilityService.BindState.BOUND -> "âœ“ A11y Pro Active"
-            InkAccessibilityService.BindState.ENABLED_NOT_BOUND -> "âŸ³ A11y Rebindingâ€¦"
+            InkAccessibilityService.BindState.BOUND -> "✓ A11y Pro Active"
+            InkAccessibilityService.BindState.ENABLED_NOT_BOUND -> "⟳ A11y Rebinding…"
             InkAccessibilityService.BindState.DISABLED -> "Enable A11y Pro"
         }
         stylePill(a11yPill, a11yLabel, a11yBound)
