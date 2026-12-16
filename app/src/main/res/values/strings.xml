@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">InkGlass</string>
+    <string name="a11y_summary">Simultaneous S Pen writing + finger scrolling &amp; composite screenshots</string>
+    <string name="a11y_description">Enables Android 14-17 simultaneous S Pen writing with finger passthrough scrolling, trusted full-opacity frosted glass overlays, and zero-dialog composite screenshots alongside Samsung Screen Recorder.</string>
+</resources>

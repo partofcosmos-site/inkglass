@@ -1,0 +1,258 @@
+package com.dualplane.inkglass
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import com.dualplane.inkglass.ink.BrushType
+import com.dualplane.inkglass.ink.InkCanvasView
+import com.dualplane.inkglass.ink.ShapeSnapper
+import com.dualplane.inkglass.ink.SnappedGeometry
+import com.dualplane.inkglass.overlay.DualWindowOverlayHost
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Real Android Native Skia execution test (InkGlass v3.0.0):
+ * - Verifies MainActivity + DualWindowOverlayHost single-bar dock fit on narrow 360dp portrait width
+ * - Verifies on-demand Style Popover opens cleanly and auto-dismisses when drawing starts
+ * - Drives real MotionEvent streams for Liquid-Ink Pen, Fountain, Auto-Straight Highlighter, Live Arrow,
+ *   Circle, Segment Eraser, and Undo/Redo
+ * - Dumps real Skia frames to /tmp/inkglass_qa_frames for visual inspection
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h640dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class InkGlassLiveSkiaQaTest {
+
+    private val frameDir = File("/tmp/inkglass_qa_frames").apply {
+        deleteRecursively()
+        mkdirs()
+    }
+    private var frameIdx = 0
+
+    @Test
+    fun fullLiveSkiaOverlayAndStrokeQaSession() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().start().resume().get()
+        assertTrue("MainActivity window should exist", activity.window != null)
+
+        var closed = false
+        val host = DualWindowOverlayHost(
+            context = activity,
+            windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            stylusSplitCapable = false,
+            onCompositeScreenshotRequest = null,
+            onPassthroughModeChanged = null,
+            onCloseRequested = { closed = true }
+        )
+        host.attach(startInGlassPad = false)
+
+        val w = 720
+        val h = 1280
+        layoutOverlay(host, w, h)
+
+        // Single-bar dock must fit inside 360dp (720px xhdpi) portrait width with zero clipping!
+        assertFalse("Style popover should be collapsed by default", host.popoverOpen)
+        assertTrue(
+            "Single-bar dock width (${host.toolbarView.measuredWidth}px) must fit inside screen width ($w px)",
+            host.toolbarView.measuredWidth <= w - 8
+        )
+
+        val canvasView = host.canvasView
+        canvasView.baseStrokeWidth = 9f
+
+        // Capture sleek single-bar dock frame
+        captureFrames(host, w, h, "1. InkGlass v3.0.0 Single-Bar Liquid-Glass Dock", 4)
+
+        // Open Style Popover & capture frame
+        host.setPopoverVisible(true)
+        layoutOverlay(host, w, h)
+        assertTrue("Popover should be open", host.popoverOpen)
+        captureFrames(host, w, h, "2. Style & Studio Popover (Continuous Width + Opacity)", 4)
+
+        // 3. Real S Pen Liquid-Ink Cyan stroke (should auto-dismiss popover!)
+        canvasView.activeBrush = BrushType.PEN
+        canvasView.activeColor = Color.parseColor("#38BDF8")
+        val wavePts = (0..36).map { i ->
+            val x = 90f + i * 15f
+            val y = 420f + (55f * sin(i * 0.35)).toFloat()
+            Triple(x, y, 0.35f + 0.55f * sin(PI * i / 36.0).toFloat())
+        }
+        driveStroke(canvasView, host, w, h, wavePts, MotionEvent.TOOL_TYPE_STYLUS, "3. True Liquid-Ink Filled Ribbon (Zero Bead Bumps)")
+        assertFalse("Popover must auto-dismiss when drawing starts", host.popoverOpen)
+        assertEquals(1, canvasView.getStrokesSnapshot().size)
+
+        // 4. Laser-Straight Highlighter (amber) crossing over text line
+        canvasView.activeBrush = BrushType.HIGHLIGHTER
+        canvasView.activeColor = Color.parseColor("#FACC15")
+        val hiPts = (0..24).map { i ->
+            Triple(80f + i * 22f, 510f + (if (i % 2 == 0) 4f else -3f), 0.8f)
+        }
+        driveStroke(canvasView, host, w, h, hiPts, MotionEvent.TOOL_TYPE_STYLUS, "4. Auto-Straight Laser Highlighter")
+        assertEquals(2, canvasView.getStrokesSnapshot().size)
+        val hiStroke = canvasView.getStrokesSnapshot().last()
+        assertEquals("Highlighter should auto-straighten to 2 horizontal endpoints", 2, hiStroke.points.size)
+
+        // 5. Live Vector Arrow tool (emerald)
+        canvasView.activeBrush = BrushType.ARROW
+        canvasView.activeColor = Color.parseColor("#34D399")
+        val arrowPts = (0..12).map { i ->
+            Triple(120f + i * 38f, 650f - i * 8f, 0.75f)
+        }
+        driveStroke(canvasView, host, w, h, arrowPts, MotionEvent.TOOL_TYPE_FINGER, "5. Live Vector Arrow Tool")
+        assertEquals(3, canvasView.getStrokesSnapshot().size)
+        assertTrue("Arrow stroke should carry SnappedGeometry.Arrow", canvasView.getStrokesSnapshot().last().snapped is SnappedGeometry.Arrow)
+
+        // 6. Calligraphic Fountain circle (rose)
+        canvasView.activeBrush = BrushType.FOUNTAIN
+        canvasView.activeColor = Color.parseColor("#FB7185")
+        val circlePts = (0..40).map { i ->
+            val a = 2.0 * PI * i / 40.0
+            Triple(360f + (110.0 * cos(a)).toFloat(), 860f + (110.0 * sin(a)).toFloat(), 0.75f)
+        }
+        driveStroke(canvasView, host, w, h, circlePts, MotionEvent.TOOL_TYPE_STYLUS, "6. 45-deg Calligraphic Fountain Ribbon")
+        assertEquals(4, canvasView.getStrokesSnapshot().size)
+        assertTrue(ShapeSnapper.trySnap(canvasView.getStrokesSnapshot().last().points) != null)
+
+        // Capture showcase frame with all strokes visible
+        captureFrames(host, w, h, "7. Showcase: Liquid Pen + Straight Hi + Vector Arrow + Fountain", 6)
+
+        // 7. Segment-accurate Eraser cutting across the arrow
+        canvasView.activeBrush = BrushType.ERASER
+        val erasePts = (0..10).map { i ->
+            Triple(340f + i * 3f, 560f + i * 10f, 0.8f)
+        }
+        driveStroke(canvasView, host, w, h, erasePts, MotionEvent.TOOL_TYPE_ERASER, "8. Segment Eraser")
+        assertEquals("Eraser should remove the arrow", 3, canvasView.getStrokesSnapshot().size)
+
+        // 8. Undo / Redo
+        canvasView.undo()
+        assertEquals(4, canvasView.getStrokesSnapshot().size)
+        canvasView.redo()
+        assertEquals(3, canvasView.getStrokesSnapshot().size)
+
+        // 9. Clean detach
+        host.detach()
+        assertTrue("Clean detach completed without exception", !closed)
+    }
+
+    private fun layoutOverlay(host: DualWindowOverlayHost, w: Int, h: Int) {
+        host.canvasContainer.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+        )
+        host.canvasContainer.layout(0, 0, w, h)
+
+        host.toolbarView.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST)
+        )
+        host.toolbarView.layout(0, 0, host.toolbarView.measuredWidth, host.toolbarView.measuredHeight)
+    }
+
+    private fun driveStroke(
+        view: InkCanvasView,
+        host: DualWindowOverlayHost,
+        w: Int,
+        h: Int,
+        pts: List<Triple<Float, Float, Float>>,
+        toolType: Int,
+        banner: String
+    ) {
+        val downTime = SystemClock.uptimeMillis()
+        for ((i, pt) in pts.withIndex()) {
+            val action = when (i) {
+                0 -> MotionEvent.ACTION_DOWN
+                pts.lastIndex -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_MOVE
+            }
+            val props = arrayOf(MotionEvent.PointerProperties().apply {
+                id = 0
+                this.toolType = toolType
+            })
+            val coords = arrayOf(MotionEvent.PointerCoords().apply {
+                x = pt.first
+                y = pt.second
+                pressure = pt.third
+                size = 0.2f
+            })
+            val ev = MotionEvent.obtain(
+                downTime,
+                downTime + i * 8L,
+                action,
+                1,
+                props,
+                coords,
+                0,
+                0,
+                1f,
+                1f,
+                0,
+                0,
+                android.view.InputDevice.SOURCE_STYLUS,
+                0
+            )
+            view.onTouchEvent(ev)
+            ev.recycle()
+            if (i == pts.lastIndex) {
+                layoutOverlay(host, w, h)
+                captureFrames(host, w, h, banner, 2)
+            }
+        }
+    }
+
+    private fun captureFrames(host: DualWindowOverlayHost, w: Int, h: Int, label: String, repeat: Int) {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        c.drawColor(Color.parseColor("#0B1120"))
+        bgPaint.color = Color.parseColor("#1E293B")
+        c.drawRoundRect(RectF(36f, 260f, w - 36f, 560f), 24f, 24f, bgPaint)
+        c.drawRoundRect(RectF(36f, 590f, w - 36f, 1040f), 24f, 24f, bgPaint)
+
+        bgPaint.color = Color.parseColor("#64748B")
+        bgPaint.textSize = 24f
+        c.drawText("Underlying App (PDF / Browser / Notes)", 64f, 315f, bgPaint)
+        bgPaint.color = Color.parseColor("#94A3B8")
+        bgPaint.textSize = 20f
+        c.drawText("Real Android Skia Render — InkGlass v3.0.0", 64f, 355f, bgPaint)
+
+        host.canvasContainer.draw(c)
+
+        c.save()
+        c.translate(((w - host.toolbarView.measuredWidth) / 2f).coerceAtLeast(8f), 84f)
+        host.toolbarView.draw(c)
+        c.restore()
+
+        bgPaint.color = Color.parseColor("#E6020617")
+        c.drawRect(0f, h - 84f, w.toFloat(), h.toFloat(), bgPaint)
+        bgPaint.color = Color.parseColor("#38BDF8")
+        bgPaint.textSize = 20f
+        c.drawText(label, 24f, h - 34f, bgPaint)
+
+        for (r in 0 until repeat) {
+            frameIdx++
+            val f = File(frameDir, String.format("frame_%04d.png", frameIdx))
+            FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) }
+        }
+        bmp.recycle()
+    }
+}

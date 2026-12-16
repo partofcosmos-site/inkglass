@@ -1,0 +1,152 @@
+package com.dualplane.inkglass
+
+import com.dualplane.inkglass.export.InkExporter
+import com.dualplane.inkglass.ink.BrushType
+import com.dualplane.inkglass.ink.InkCanvasView
+import com.dualplane.inkglass.ink.InkStroke
+import com.dualplane.inkglass.ink.LiquidInkBuilder
+import com.dualplane.inkglass.ink.OneEuroFilter
+import com.dualplane.inkglass.ink.ShapeSnapper
+import com.dualplane.inkglass.ink.SnappedGeometry
+import com.dualplane.inkglass.ink.StrokePoint
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+class InkGlassEngineTest {
+
+    @Test
+    fun oneEuroFilterSuppressesJitterAndTracksFastMotion() {
+        val stylus = OneEuroFilter().apply { configureForStylus() }
+        var t = 1_000_000_000L
+        val out1 = stylus.filter(100f, t)
+        assertEquals(100f, out1, 0.001f)
+        t += 8_000_000L
+        val out2 = stylus.filter(101.5f, t)
+        assertTrue("Expected damped stylus jitter, got $out2", out2 < 100.5f && out2 > 100.0f)
+        t += 8_000_000L
+        val out3 = stylus.filter(300f, t)
+        assertTrue("Expected fast tracking > 200f, got $out3", out3 > 200f)
+
+        val finger = OneEuroFilter().apply { configureForFinger() }
+        finger.filter(100f, 1_000_000_000L)
+        val fingerJitter = finger.filter(101.5f, 1_008_000_000L)
+        assertTrue("Expected finger jitter ($fingerJitter) <= stylus jitter ($out2)", fingerJitter <= out2)
+    }
+
+    @Test
+    fun liquidInkBuilderTessellatesSmoothTaperedRibbons() {
+        val pts = (0..12).map { i ->
+            StrokePoint(50f + i * 24f, 100f + (18f * sin(i * 0.4)).toFloat(), 0.75f, i * 8_000_000L)
+        }
+        val penSamples = LiquidInkBuilder.tessellateSamples(pts, baseWidth = 10f, isFountain = false)
+        assertTrue("Expected dense Catmull-Rom subdivision (>30 samples), got ${penSamples.size}", penSamples.size > 30)
+        // Entry & exit should taper smoothly narrower than the mid-stroke peak
+        val midHw = penSamples[penSamples.size / 2].halfWidth
+        assertTrue("Expected tapered start (${penSamples.first().halfWidth}) < mid ($midHw)", penSamples.first().halfWidth < midHw)
+        assertTrue("Expected tapered tail (${penSamples.last().halfWidth}) < mid ($midHw)", penSamples.last().halfWidth < midHw)
+
+        val fountainSamples = LiquidInkBuilder.tessellateSamples(pts, baseWidth = 10f, isFountain = true)
+        assertEquals(penSamples.size, fountainSamples.size)
+    }
+
+    @Test
+    fun shapeSnapperSnapsLineCircleRectangleArrowAndHighlighter() {
+        // 1. Straight line with slight wobble (axis-locks to horizontal!)
+        val linePts = (0..20).map { i ->
+            StrokePoint(100f + i * 15f, 200f + (if (i % 2 == 0) 1.5f else -1.5f), 0.7f, i * 10_000_000L)
+        }
+        val snappedLine = ShapeSnapper.trySnapGeometry(linePts)
+        assertNotNull("Expected straight line snap", snappedLine)
+        assertTrue(snappedLine!!.geometry is SnappedGeometry.Line)
+        assertEquals(2, snappedLine.points.size)
+
+        // 2. Circle
+        val circlePts = (0..40).map { i ->
+            val a = (2.0 * PI * i / 40.0)
+            StrokePoint(400f + (120.0 * cos(a)).toFloat(), 400f + (120.0 * sin(a)).toFloat(), 0.8f, i * 10_000_000L)
+        }
+        val snappedCircle = ShapeSnapper.trySnapGeometry(circlePts)
+        assertNotNull("Expected circle snap", snappedCircle)
+        assertTrue(snappedCircle!!.geometry is SnappedGeometry.Circle)
+        assertTrue("Expected smooth polygon for circle", snappedCircle.points.size >= 48)
+
+        // 3. Rectangle
+        val rectPts = mutableListOf<StrokePoint>()
+        var ts = 0L
+        for (i in 0..10) rectPts.add(StrokePoint(100f + i * 30f, 100f, 0.7f, ts.also { ts += 8_000_000L }))
+        for (i in 1..10) rectPts.add(StrokePoint(400f, 100f + i * 20f, 0.7f, ts.also { ts += 8_000_000L }))
+        for (i in 1..10) rectPts.add(StrokePoint(400f - i * 30f, 300f, 0.7f, ts.also { ts += 8_000_000L }))
+        for (i in 1..10) rectPts.add(StrokePoint(100f, 300f - i * 20f, 0.7f, ts.also { ts += 8_000_000L }))
+        val snappedRect = ShapeSnapper.trySnapGeometry(rectPts)
+        assertNotNull("Expected rectangle snap", snappedRect)
+        assertTrue(snappedRect!!.geometry is SnappedGeometry.Rectangle)
+
+        // 4. Arrowhead Hook Snap (straight shaft + sharp backward barb)
+        val arrowPts = mutableListOf<StrokePoint>()
+        for (i in 0..14) arrowPts.add(StrokePoint(100f + i * 20f, 300f, 0.7f, i * 8_000_000L))
+        // Backward barb from (380,300) toward (335,270)
+        for (i in 1..4) arrowPts.add(StrokePoint(380f - i * 11f, 300f - i * 7.5f, 0.7f, (15 + i) * 8_000_000L))
+        val snappedArrow = ShapeSnapper.trySnapGeometry(arrowPts, strokeWidth = 8f)
+        assertNotNull("Expected arrow hook snap", snappedArrow)
+        assertTrue("Expected SnappedGeometry.Arrow", snappedArrow!!.geometry is SnappedGeometry.Arrow)
+
+        // 5. Laser-straight Highlighter horizontal lock
+        val hiPts = (0..18).map { i ->
+            StrokePoint(80f + i * 16f, 410f + (if (i % 2 == 0) 4f else -3f), 0.8f, i * 8_000_000L)
+        }
+        val straightHi = ShapeSnapper.tryStraightenHighlighter(hiPts)
+        assertNotNull("Expected horizontal highlighter straighten", straightHi)
+        assertEquals(2, straightHi!!.size)
+        assertEquals(straightHi[0].y, straightHi[1].y, 0.01f)
+
+        // 6. Open curved scribble should NOT snap
+        val wavePts = (0..25).map { i ->
+            StrokePoint(50f + i * 12f, 200f + (60.0 * sin(i * 0.45)).toFloat(), 0.7f, i * 10_000_000L)
+        }
+        assertNull("Open wave should not snap to a geometric primitive", ShapeSnapper.trySnap(wavePts))
+    }
+
+    @Test
+    fun segmentDistanceErasesMiddleOfSnappedLine() {
+        val d2 = InkCanvasView.distPointToSegmentSq(100f, 3f, 0f, 0f, 200f, 0f)
+        assertEquals(9f, d2, 0.01f)
+        val d2Far = InkCanvasView.distPointToSegmentSq(100f, 50f, 0f, 0f, 200f, 0f)
+        assertEquals(2500f, d2Far, 0.01f)
+    }
+
+    @Test
+    fun svgExporterProducesValidLocaleSafeSvgWithArrowsAndOpacity() {
+        val pts = listOf(
+            StrokePoint(10.5f, 20.25f, 0.8f, 1L),
+            StrokePoint(110.5f, 120.75f, 0.9f, 2L)
+        )
+        val hi = InkStroke(
+            brush = BrushType.HIGHLIGHTER,
+            color = 0xFF38BDF8.toInt(),
+            baseWidth = 24f,
+            opacity = 0.42f,
+            points = pts
+        )
+        val arrowRes = ShapeSnapper.buildArrowFromEndpoints(pts[0], pts[1], 8f)
+        val arrow = InkStroke(
+            brush = BrushType.ARROW,
+            color = 0xFFFB7185.toInt(),
+            baseWidth = 8f,
+            opacity = 1.0f,
+            points = arrowRes.points,
+            snapped = arrowRes.geometry
+        )
+        val svg = InkExporter.buildSvgString(1080, 2340, listOf(hi, arrow))
+        assertTrue(svg.contains("viewBox=\"0 0 1080 2340\""))
+        assertTrue(svg.contains("stroke=\"#38BDF8\""))
+        assertTrue(svg.contains("stroke-opacity=\"0.42\""))
+        assertTrue(svg.contains("stroke=\"#FB7185\""))
+        assertTrue(svg.contains("M 10.50 20.25 L 110.50 120.75"))
+    }
+}
