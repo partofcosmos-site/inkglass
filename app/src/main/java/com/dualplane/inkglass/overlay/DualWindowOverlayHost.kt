@@ -1554,18 +1554,26 @@ class DualWindowOverlayHost(
         setPopoverVisible(false)
         val showSheet: (Bitmap) -> Unit = { bmp ->
             val b = wm.currentWindowMetrics.bounds
+            val fullW = (b.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
             val lp = WindowManager.LayoutParams(
-                (b.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt()),
+                fullW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 windowType,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = (22 * dp).toInt()
+                gravity = Gravity.TOP or Gravity.START
+                x = ((b.width() - fullW) / 2).coerceAtLeast(0)
+                y = (b.height() - (430 * dp).toInt()).coerceAtLeast((56 * dp).toInt())
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
             }
+            var savedFullX = lp.x
+            var savedFullY = lp.y
+            var savedOrbX = (b.width() - (62 * dp).toInt()).coerceAtLeast(0)
+            var savedOrbY = (b.height() / 3).coerceAtLeast((80 * dp).toInt())
+            var currentState = AiResultSheetView.SheetState.FULL
+
             lateinit var sheet: AiResultSheetView
             sheet = AiResultSheetView(
                 context = uiContext,
@@ -1586,24 +1594,51 @@ class DualWindowOverlayHost(
                         }
                     }, 70L)
                 },
-                onPinToggle = { pinned ->
+                onStateChange = { newState ->
                     val boundsNow = wm.currentWindowMetrics.bounds
-                    if (pinned) {
-                        lp.width = (275 * dp).toInt().coerceAtMost((boundsNow.width() * 0.72f).toInt())
-                        lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        lp.gravity = Gravity.TOP or Gravity.END
-                        lp.x = (14 * dp).toInt()
-                        lp.y = (56 * dp).toInt()
-                    } else {
-                        lp.width = (boundsNow.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
-                        lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                        lp.x = 0
-                        lp.y = (22 * dp).toInt()
+                    if (currentState == AiResultSheetView.SheetState.FULL) {
+                        savedFullX = lp.x
+                        savedFullY = lp.y
+                    } else if (currentState == AiResultSheetView.SheetState.MINIMIZED) {
+                        savedOrbX = lp.x
+                        savedOrbY = lp.y
                     }
+                    currentState = newState
+                    when (newState) {
+                        AiResultSheetView.SheetState.MINIMIZED -> {
+                            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            lp.x = savedOrbX.coerceIn(0, (boundsNow.width() - (52 * dp).toInt()).coerceAtLeast(0))
+                            lp.y = savedOrbY.coerceIn((32 * dp).toInt(), (boundsNow.height() - (80 * dp).toInt()).coerceAtLeast((32 * dp).toInt()))
+                        }
+                        AiResultSheetView.SheetState.PINNED -> {
+                            val pinW = (275 * dp).toInt().coerceAtMost((boundsNow.width() * 0.72f).toInt())
+                            lp.width = pinW
+                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            lp.x = (boundsNow.width() - pinW - (14 * dp).toInt()).coerceAtLeast(0)
+                            lp.y = (56 * dp).toInt()
+                        }
+                        AiResultSheetView.SheetState.FULL -> {
+                            val fW = (boundsNow.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
+                            lp.width = fW
+                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            lp.x = savedFullX.coerceIn(0, (boundsNow.width() - fW).coerceAtLeast(0))
+                            lp.y = savedFullY.coerceIn((32 * dp).toInt(), (boundsNow.height() - (220 * dp).toInt()).coerceAtLeast((32 * dp).toInt()))
+                        }
+                    }
+                    runCatching { wm.updateViewLayout(sheet, lp) }
+                },
+                onDragBy = { dx, dy ->
+                    val boundsNow = wm.currentWindowMetrics.bounds
+                    val maxX = (boundsNow.width() - (sheet.width.coerceAtLeast((48 * dp).toInt()))).coerceAtLeast(0)
+                    val maxY = (boundsNow.height() - (64 * dp).toInt()).coerceAtLeast((32 * dp).toInt())
+                    lp.x = (lp.x + dx).coerceIn(0, maxX)
+                    lp.y = (lp.y + dy).coerceIn((24 * dp).toInt(), maxY)
                     runCatching { wm.updateViewLayout(sheet, lp) }
                 }
             )

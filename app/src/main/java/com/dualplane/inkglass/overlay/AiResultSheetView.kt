@@ -12,6 +12,7 @@ import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -24,27 +25,34 @@ import com.dualplane.inkglass.InkSettings
 import com.dualplane.inkglass.MainActivity
 import com.dualplane.inkglass.ai.InkAiClient
 import java.util.Locale
+import kotlin.math.abs
 
 /**
- * InkGlass v6.3.0 - Unified Ink-Native AI Studio Overlay Sheet.
- * Capabilities impossible in built-in Circle to Search:
- *   - 7 Ink-Native Studio Modes (Red-Pen Grade, Socratic Hint, LaTeX/MD, Flashcards, Clean Diagram, Deep Solve, Explain)
- *   - 1-Tap Live Re-Check Ink Loop (hides sheet 1 frame, captures fresh screen+ink, grades updated handwriting with multi-turn memory)
- *   - 1-Tap Pin-to-Screen Compact Translucent Card (keep writing with S Pen alongside the AI hint/formula/correction)
- *   - Inline Multi-Turn Follow-Up Prompt Bar + Sentence-Chunked TTS + Personal Key Vault zero-config support
+ * InkGlass v6.4.0 - God-Tier 3-State Ink-Native AI Studio.
+ *   - 3 Window States: FULL (drag-anywhere) <-> PINNED (translucent corner card) <-> MINIMIZED (48dp draggable AI Orb preserving session!)
+ *   - Long-press Minimized Orb for 1-gesture silent Live Re-Check on updated S Pen ink
+ *   - 7 Ink-Native Studio Modes + 5 Zero-Keyboard Smart Follow-Up Pills + Inline Multi-Turn Prompt Bar + Sentence-Chunked TTS
  */
 class AiResultSheetView(
     context: Context,
     capturedBitmap: Bitmap,
     private val onClose: () -> Unit,
     private val onRecapture: (((Bitmap) -> Unit) -> Unit)? = null,
-    private val onPinToggle: ((Boolean) -> Unit)? = null
+    private val onStateChange: ((SheetState) -> Unit)? = null,
+    private val onDragBy: ((dx: Int, dy: Int) -> Unit)? = null
 ) : LinearLayout(context) {
+
+    enum class SheetState { FULL, PINNED, MINIMIZED }
 
     private data class StudioMode(
         val id: String,
         val label: String,
         val accentColor: Int,
+        val prompt: String
+    )
+
+    private data class QuickFollowUp(
+        val label: String,
         val prompt: String
     )
 
@@ -95,17 +103,30 @@ class AiResultSheetView(
         )
     )
 
+    private val quickFollowUps = listOf(
+        QuickFollowUp("Simpler", "Explain that much more simply with a crisp everyday mental model."),
+        QuickFollowUp("Why?", "Explain WHY that rule or step works from first principles in 3 concise bullets."),
+        QuickFollowUp("Practice Q", "Give me 1 similar exam-level practice problem I can write and solve with my S Pen right now. Do NOT reveal the answer yet."),
+        QuickFollowUp("Check Units", "Double-check all units, signs, assumptions, and edge cases in this solution."),
+        QuickFollowUp("To LaTeX", "Rewrite the key steps and final result in clean, copy-ready LaTeX.")
+    )
+
     private val dp = context.resources.displayMetrics.density
     private var currentBitmap: Bitmap = capturedBitmap
-    private var isPinned = false
+    private var sheetState: SheetState = SheetState.FULL
 
+    private val orbView: TextView
+    private val panelContainer: LinearLayout
+    private val headerBar: LinearLayout
     private val titleLabel: TextView
     private val statusLabel: TextView
-    private val pinBtn: TextView
     private val recheckBtn: TextView
+    private val pinBtn: TextView
+    private val minBtn: TextView
     private val modeScroll: HorizontalScrollView
     private val resultView: TextView
     private val scrollView: ScrollView
+    private val quickFollowScroll: HorizontalScrollView
     private val followRow: LinearLayout
     private val followUpInput: EditText
     private val footerRow: LinearLayout
@@ -123,13 +144,7 @@ class AiResultSheetView(
 
     init {
         orientation = VERTICAL
-        background = GradientDrawable().apply {
-            setColor(0xF60B1220.toInt())
-            cornerRadius = 20 * dp
-            setStroke((1.3f * dp).toInt(), 0x99A78BFA.toInt())
-        }
         elevation = 22 * dp
-        setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
 
         // Init native Android TTS for sentence-chunked streaming audio
         tts = TextToSpeech(context.applicationContext) { status ->
@@ -139,11 +154,45 @@ class AiResultSheetView(
             }
         }
 
-        // Header: Title | Status | Re-Check | Pin | Close
-        val header = LinearLayout(context).apply {
+        // === 1. MINIMIZED FLOATING AI ORB (48dp glowing circle, drag-anywhere, tap=restore, long-press=Re-Check) ===
+        orbView = TextView(context).apply {
+            text = "\u2726"
+            textSize = 20f
+            setTextColor(0xFFE9D5FF.toInt())
+            gravity = Gravity.CENTER
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xF2121B30.toInt())
+                setStroke((2f * dp).toInt(), 0xFF38BDF8.toInt())
+            }
+            elevation = 16 * dp
+            layoutParams = LayoutParams((48 * dp).toInt(), (48 * dp).toInt())
+            visibility = View.GONE
+            attachDraggableOrbTouch(this)
+        }
+        addView(orbView)
+
+        // === 2. MAIN STUDIO / PINNED PANEL ===
+        panelContainer = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = GradientDrawable().apply {
+                setColor(0xF60B1220.toInt())
+                cornerRadius = 20 * dp
+                setStroke((1.3f * dp).toInt(), 0x99A78BFA.toInt())
+            }
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        addView(panelContainer)
+
+        // Header (Drag-anywhere handle!): Title | Status | Re-Check | Pin | Minimize (?) | Close (?)
+        headerBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        attachDraggableHeaderTouch(headerBar)
+
         titleLabel = TextView(context).apply {
             text = "\u2726 Ink AI Studio"
             textSize = 13f
@@ -151,7 +200,7 @@ class AiResultSheetView(
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
-        header.addView(titleLabel)
+        headerBar.addView(titleLabel)
 
         statusLabel = TextView(context).apply {
             text = "Ready"
@@ -159,7 +208,7 @@ class AiResultSheetView(
             setTextColor(0xFF94A3B8.toInt())
             setPadding((4 * dp).toInt(), 0, (6 * dp).toInt(), 0)
         }
-        header.addView(statusLabel)
+        headerBar.addView(statusLabel)
 
         recheckBtn = TextView(context).apply {
             text = "\u21BB Re-Check"
@@ -180,7 +229,7 @@ class AiResultSheetView(
                 triggerLiveRecheck()
             }
         }
-        header.addView(recheckBtn)
+        headerBar.addView(recheckBtn)
 
         pinBtn = TextView(context).apply {
             text = "Pin"
@@ -196,26 +245,49 @@ class AiResultSheetView(
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = (5 * dp).toInt()
             }
-            visibility = if (onPinToggle != null) View.VISIBLE else View.GONE
+            visibility = if (onStateChange != null) View.VISIBLE else View.GONE
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                togglePinMode()
+                setState(if (sheetState == SheetState.PINNED) SheetState.FULL else SheetState.PINNED)
             }
         }
-        header.addView(pinBtn)
+        headerBar.addView(pinBtn)
 
-        header.addView(TextView(context).apply {
+        minBtn = TextView(context).apply {
+            text = "\u2014"
+            textSize = 12f
+            setTextColor(0xFF38BDF8.toInt())
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(0xFF1E293B.toInt())
+                cornerRadius = 9 * dp
+                setStroke((1 * dp).toInt(), 0x66A78BFA.toInt())
+            }
+            setPadding((8 * dp).toInt(), (3 * dp).toInt(), (8 * dp).toInt(), (3 * dp).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = (5 * dp).toInt()
+            }
+            visibility = if (onStateChange != null) View.VISIBLE else View.GONE
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                setState(SheetState.MINIMIZED)
+            }
+        }
+        headerBar.addView(minBtn)
+
+        headerBar.addView(TextView(context).apply {
             text = "\u2715"
             textSize = 15f
             setTextColor(0xFFCBD5E1.toInt())
             gravity = Gravity.CENTER
-            setPadding((6 * dp).toInt(), (3 * dp).toInt(), (2 * dp).toInt(), (3 * dp).toInt())
+            setPadding((5 * dp).toInt(), (3 * dp).toInt(), (2 * dp).toInt(), (3 * dp).toInt())
             setOnClickListener {
                 dispose()
                 onClose()
             }
         })
-        addView(header)
+        panelContainer.addView(headerBar)
 
         // Scrollable 7-Mode Ink-Native Studio Bar
         modeScroll = HorizontalScrollView(context).apply {
@@ -246,12 +318,12 @@ class AiResultSheetView(
             chipRow.addView(chip)
         }
         modeScroll.addView(chipRow)
-        addView(modeScroll)
+        panelContainer.addView(modeScroll)
         refreshModeChipStyles()
 
         // Scrollable streaming answer body
         scrollView = ScrollView(context).apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, (230 * dp).toInt()).apply {
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, (215 * dp).toInt()).apply {
                 topMargin = (9 * dp).toInt()
             }
         }
@@ -263,14 +335,49 @@ class AiResultSheetView(
             setTextIsSelectable(true)
         }
         scrollView.addView(resultView)
-        addView(scrollView)
+        panelContainer.addView(scrollView)
+
+        // 1-Tap Zero-Keyboard Smart Follow-Up Pills
+        quickFollowScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (8 * dp).toInt()
+            }
+        }
+        val quickRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        quickFollowUps.forEachIndexed { idx, qf ->
+            quickRow.addView(TextView(context).apply {
+                text = qf.label
+                textSize = 10.5f
+                setTextColor(0xFFBAE6FD.toInt())
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    setColor(0xFF102038.toInt())
+                    cornerRadius = 10 * dp
+                    setStroke((1 * dp).toInt(), 0x5538BDF8.toInt())
+                }
+                setPadding((10 * dp).toInt(), (4 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt())
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    if (idx > 0) leftMargin = (6 * dp).toInt()
+                }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    submitFollowUpText(qf.prompt, qf.label)
+                }
+            })
+        }
+        quickFollowScroll.addView(quickRow)
+        panelContainer.addView(quickFollowScroll)
 
         // Multi-Turn Follow-Up / Custom Prompt Bar
         followRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (9 * dp).toInt()
+                topMargin = (8 * dp).toInt()
             }
         }
         followUpInput = EditText(context).apply {
@@ -319,14 +426,14 @@ class AiResultSheetView(
             }
         }
         followRow.addView(askBtn)
-        addView(followRow)
+        panelContainer.addView(followRow)
 
         // Footer actions: Copy | Voice | Setup
         footerRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (9 * dp).toInt()
+                topMargin = (8 * dp).toInt()
             }
         }
         val copyBtn = makeActionBtn("Copy", 0xFF38BDF8.toInt()) {
@@ -357,33 +464,153 @@ class AiResultSheetView(
         footerRow.addView(copyBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         footerRow.addView(speakBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (6 * dp).toInt() })
         footerRow.addView(setupBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (6 * dp).toInt() })
-        addView(footerRow)
+        panelContainer.addView(footerRow)
 
         // Auto-run Red-Pen Grade if configured (including Personal Key Vault!), else show instant setup guide
         if (InkSettings.hasAiConfigured(context)) {
             selectMode(modes.first())
         } else {
             statusLabel.text = "Key Needed"
-            resultView.text = "Set your free Gemini AI Studio key (or Cloudflare Worker URL) in InkGlass -> Tap Setup below.\n\nOnce configured, Ink-Native AI Studio unlocks Red-Pen Grading, Socratic Hints, LaTeX/Markdown export, Flashcards, Clean Diagrams, Deep Solve, Live Re-Check Loop, and Pin-to-Screen directly over any app."
+            resultView.text = "Set your free Gemini AI Studio key (or Cloudflare Worker URL) in InkGlass -> Tap Setup below.\n\nOnce configured, Ink-Native AI Studio unlocks Red-Pen Grading, Socratic Hints, LaTeX/Markdown export, Flashcards, Clean Diagrams, Deep Solve, Live Re-Check Loop, Pin-to-Screen, and Minimize-to-Orb directly over any app."
         }
     }
 
-    private fun togglePinMode() {
-        isPinned = !isPinned
-        alpha = if (isPinned) 0.88f else 1.0f
-        pinBtn.text = if (isPinned) "Expand" else "Pin"
-        recheckBtn.text = if (isPinned) "\u21BB" else "\u21BB Re-Check"
-        titleLabel.text = if (isPinned) "\u2726 Pinned" else "\u2726 Ink AI Studio"
-        statusLabel.visibility = if (isPinned) View.GONE else View.VISIBLE
-        modeScroll.visibility = if (isPinned) View.GONE else View.VISIBLE
-        followRow.visibility = if (isPinned) View.GONE else View.VISIBLE
-        footerRow.visibility = if (isPinned) View.GONE else View.VISIBLE
-        scrollView.layoutParams = (scrollView.layoutParams as LayoutParams).apply {
-            height = if (isPinned) (125 * dp).toInt() else (230 * dp).toInt()
-            topMargin = if (isPinned) (6 * dp).toInt() else (9 * dp).toInt()
+    private fun attachDraggableHeaderTouch(v: View) {
+        var lastX = 0f
+        var lastY = 0f
+        var dragging = false
+        v.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastX = ev.rawX
+                    lastY = ev.rawY
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - lastX).toInt()
+                    val dy = (ev.rawY - lastY).toInt()
+                    if (dragging || abs(dx) > (4 * dp) || abs(dy) > (4 * dp)) {
+                        dragging = true
+                        onDragBy?.invoke(dx, dy)
+                        lastX = ev.rawX
+                        lastY = ev.rawY
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    true
+                }
+                else -> false
+            }
         }
-        resultView.textSize = if (isPinned) 12f else 13.5f
-        onPinToggle?.invoke(isPinned)
+    }
+
+    private fun attachDraggableOrbTouch(v: View) {
+        var downX = 0f
+        var downY = 0f
+        var lastX = 0f
+        var lastY = 0f
+        var moved = false
+        var longPressTriggered = false
+        val longPressRunnable = Runnable {
+            if (!moved && sheetState == SheetState.MINIMIZED) {
+                longPressTriggered = true
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                setState(SheetState.FULL)
+                triggerLiveRecheck()
+            }
+        }
+        v.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    lastX = ev.rawX
+                    lastY = ev.rawY
+                    moved = false
+                    longPressTriggered = false
+                    v.postDelayed(longPressRunnable, 420L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - lastX).toInt()
+                    val dy = (ev.rawY - lastY).toInt()
+                    if (moved || abs(ev.rawX - downX) > (6 * dp) || abs(ev.rawY - downY) > (6 * dp)) {
+                        if (!moved) {
+                            moved = true
+                            v.removeCallbacks(longPressRunnable)
+                        }
+                        onDragBy?.invoke(dx, dy)
+                        lastX = ev.rawX
+                        lastY = ev.rawY
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.removeCallbacks(longPressRunnable)
+                    if (!moved && !longPressTriggered) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        setState(SheetState.FULL)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(longPressRunnable)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    fun setState(newState: SheetState) {
+        sheetState = newState
+        when (newState) {
+            SheetState.MINIMIZED -> {
+                panelContainer.visibility = View.GONE
+                orbView.visibility = View.VISIBLE
+                alpha = 0.95f
+            }
+            SheetState.PINNED -> {
+                orbView.visibility = View.GONE
+                panelContainer.visibility = View.VISIBLE
+                alpha = 0.88f
+                pinBtn.text = "Expand"
+                recheckBtn.text = "\u21BB"
+                titleLabel.text = "\u2726 Pinned"
+                statusLabel.visibility = View.GONE
+                modeScroll.visibility = View.GONE
+                quickFollowScroll.visibility = View.GONE
+                followRow.visibility = View.GONE
+                footerRow.visibility = View.GONE
+                scrollView.layoutParams = (scrollView.layoutParams as LayoutParams).apply {
+                    height = (125 * dp).toInt()
+                    topMargin = (6 * dp).toInt()
+                }
+                resultView.textSize = 12f
+            }
+            SheetState.FULL -> {
+                orbView.visibility = View.GONE
+                panelContainer.visibility = View.VISIBLE
+                alpha = 1.0f
+                pinBtn.text = "Pin"
+                recheckBtn.text = "\u21BB Re-Check"
+                titleLabel.text = "\u2726 Ink AI Studio"
+                statusLabel.visibility = View.VISIBLE
+                modeScroll.visibility = View.VISIBLE
+                quickFollowScroll.visibility = View.VISIBLE
+                followRow.visibility = View.VISIBLE
+                footerRow.visibility = View.VISIBLE
+                scrollView.layoutParams = (scrollView.layoutParams as LayoutParams).apply {
+                    height = (215 * dp).toInt()
+                    topMargin = (9 * dp).toInt()
+                }
+                resultView.textSize = 13.5f
+            }
+        }
+        onStateChange?.invoke(newState)
     }
 
     private fun triggerLiveRecheck() {
@@ -425,13 +652,17 @@ class AiResultSheetView(
         val q = followUpInput.text?.toString()?.trim().orEmpty()
         if (q.isBlank()) return
         followUpInput.setText("")
+        submitFollowUpText(q, "Follow-Up")
+    }
+
+    private fun submitFollowUpText(q: String, tag: String) {
         val contextSnippet = latestText.take(1600)
         val combinedPrompt = if (contextSnippet.isNotBlank()) {
-            "Context from previous analysis of this same annotated screen:\n---\n$contextSnippet\n---\n\nUser follow-up question: $q\nAnswer directly, concisely, and accurately referencing both the image and prior analysis."
+            "Context from previous analysis of this same annotated screen:\n---\n$contextSnippet\n---\n\nUser follow-up request: $q\nAnswer directly, concisely, and accurately referencing both the image and prior analysis."
         } else {
             "User question about this annotated screen & handwritten ink: $q"
         }
-        runPrompt(combinedPrompt, "Follow-Up")
+        runPrompt(combinedPrompt, tag)
     }
 
     private fun runPrompt(prompt: String, tag: String) {
@@ -440,7 +671,7 @@ class AiResultSheetView(
         latestText = ""
         spokenOffset = 0
         turnCount++
-        statusLabel.text = "$tag\u2026"
+        statusLabel.text = "T$turnCount \u00b7 $tag\u2026"
         statusLabel.setTextColor(0xFFA78BFA.toInt())
         resultView.text = "Streaming $tag\u2026"
 
@@ -457,7 +688,7 @@ class AiResultSheetView(
             onComplete = { full, model ->
                 latestText = full
                 resultView.text = full
-                statusLabel.text = "$tag \u00b7 $model"
+                statusLabel.text = "T$turnCount \u00b7 $tag \u00b7 $model"
                 statusLabel.setTextColor(0xFF4ADE80.toInt())
                 if (ttsEnabled) speakNewSentences(full, flushFirst = false, flushTail = true)
             },

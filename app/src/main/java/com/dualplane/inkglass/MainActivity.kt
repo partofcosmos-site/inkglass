@@ -72,7 +72,7 @@ class MainActivity : Activity() {
 
         // Header Pill
         val deviceHasStylus = hasHardwareStylus()
-        val deviceTag = "${Build.MODEL} · ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} · v6.3"
+        val deviceTag = "${Build.MODEL} · ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} · v6.4"
         root.addView(TextView(this).apply {
             text = "  $deviceTag  "
             textSize = 11.5f
@@ -171,7 +171,7 @@ class MainActivity : Activity() {
         })
 
 
-        // v6.3 Zero-Clutter Hardware Triggers Card
+        // v6.4 Zero-Clutter Hardware Triggers Card
         val trigCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
@@ -226,7 +226,7 @@ class MainActivity : Activity() {
         }
         root.addView(trigCard)
 
-        // v6.3 Ink-Native AI Studio Card
+        // v6.4 Ink-Native AI Studio Card
         val aiCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
