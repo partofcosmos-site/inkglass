@@ -200,7 +200,7 @@ class InkAccessibilityService : AccessibilityService() {
                     h.canvasView.triggerShutterFlash()
                     InkExporter.exportTransparentPngAsync(this@InkAccessibilityService, h.canvasView, copyToClipboard = true) { res ->
                         val fallbackRes = if (res.ok) {
-                            res.copy(title = "Saved Transparent PNG", subtitle = "Screen blocked (code $errorCode) ? ${res.subtitle}")
+                            res.copy(title = "Saved Transparent PNG", subtitle = "Screen blocked (code $errorCode) \u2022 ${res.subtitle}")
                         } else res
                         h.showCaptureHud(fallbackRes)
                     }

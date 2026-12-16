@@ -1,6 +1,7 @@
-package com.dualplane.inkglass.overlay
+﻿package com.dualplane.inkglass.overlay
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -16,30 +17,26 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.graphics.Bitmap
-import android.widget.ImageView
-import android.widget.Toast
 import com.dualplane.inkglass.export.ExportResult
-import com.dualplane.inkglass.ink.InkSheetStore
-import com.dualplane.inkglass.ink.InkStroke
 import com.dualplane.inkglass.export.InkExporter
 import com.dualplane.inkglass.ink.BrushType
 import com.dualplane.inkglass.ink.InkCanvasView
+import com.dualplane.inkglass.ink.InkSheetStore
+import com.dualplane.inkglass.ink.InkStroke
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * InkGlass v3.0.0 — Flagship Liquid-Glass Single-Bar Dock & Dual-Window Split Overlay Host:
- * - Window 1: Transparent Ink Canvas (Full-Screen or Draggable/Resizable Glass Pad)
- * - Window 2: Sleek Single-Bar Translucent Obsidian Dock with:
- *   1. Unmistakable 1-tap DRAW / SCROLL / S PEN mode pill always visible on Row 1
- *   2. 6 Pro Tools (Pen, Fountain, Highlighter, Arrow, Eraser, + Laser in Studio Popover)
- *   3. On-demand Style & Studio Popover (8 swatches, continuous Width & Opacity sliders, live preview,
- *      auto-dismisses the instant you start drawing!)
- *   4. Magnetic Edge-Snap Mini-Orb (tap to expand, long-press to toggle Draw/Scroll without expanding!)
- *   5. Glass Pad auto-touchable fix + FLAG_LAYOUT_IN_SCREEN hit-test alignment
+ * InkGlass v5.0.0 â€” Multi-Page Notebook + Drag-Anywhere Liquid-Glass Dock + Instant Hide/Show Eye:
+ * - Multi-Page Background Sheets (Prev / Page N/M / Next / + Page) persisted automatically as vectors
+ * - Row-1 Eye toggle hides writing instantly + auto-enables scroll passthrough underneath
+ * - Drag ANYWHERE on the dock (>10dp) to reposition smoothly without fighting buttons or sliders
+ * - Never saves blank transparent PNGs; 1-tap Composite Shot + Long-press All-Pages PDF + Native Capture HUD
+ * - Full Studio Popover with Edge Tools (Fountain, Spotlight, Redact, Step Callouts, Fade 2.6s, App-Pin, Cutout)
  */
 class DualWindowOverlayHost(
     private val context: Context,
@@ -79,7 +76,7 @@ class DualWindowOverlayHost(
 
     lateinit var toolbarView: FrameLayout
         private set
-    private lateinit var fullDockLayout: LinearLayout
+    private lateinit var fullDockLayout: DraggableDockLayout
     private lateinit var popoverContainer: LinearLayout
     private lateinit var miniOrbView: IconChipView
     private lateinit var toolbarParams: WindowManager.LayoutParams
@@ -87,16 +84,23 @@ class DualWindowOverlayHost(
     private var isAttached = false
     var isPassthrough = false
         private set
+    private var passthroughBeforeHide: Boolean? = null
     var isGlassPad = false
         private set
     private var frostedLevel = 0
     var popoverOpen = false
         private set
     private var isCollapsedToOrb = false
+
+    // Multi-page + App-Pin persistent vector notebook state
     private var appPinEnabled = false
-    private var currentSheetKey: String = InkSheetStore.GLOBAL_SHEET
+    private var currentScope: String = InkSheetStore.GLOBAL_SHEET
     private var currentForegroundPkg: String? = null
+    var currentPageIndex: Int = 0
+        private set
+    private val scopePageCounts = LinkedHashMap<String, Int>()
     private val sheets: MutableMap<String, MutableList<InkStroke>> = InkSheetStore.loadSheetsSync(context)
+
     private var captureHudView: LinearLayout? = null
     private var lastCutoutBg: Bitmap? = null
     private val dismissHudRunnable = Runnable { hideCaptureHud() }
@@ -123,6 +127,7 @@ class DualWindowOverlayHost(
     private lateinit var calloutChip: IconChipView
     private lateinit var fadeChip: IconChipView
     private lateinit var appPinChip: IconChipView
+    private lateinit var cutoutChip: IconChipView
     private lateinit var appPinLabel: TextView
     private lateinit var primarySaveChip: IconChipView
     private lateinit var eraserChip: IconChipView
@@ -133,6 +138,12 @@ class DualWindowOverlayHost(
     private lateinit var padChip: IconChipView
     private lateinit var blurChip: IconChipView
 
+    // Multi-page dock controls
+    private lateinit var prevPageBtn: TextView
+    private lateinit var pageCounterBtn: TextView
+    private lateinit var nextPageBtn: TextView
+    private lateinit var newPageBtn: TextView
+
     private lateinit var livePreview: LiveStrokePreviewView
     private lateinit var widthValueLabel: TextView
     private lateinit var opacityValueLabel: TextView
@@ -140,6 +151,141 @@ class DualWindowOverlayHost(
     private lateinit var opacitySlider: InkSliderView
 
     private val swatchViews = ArrayList<View>()
+
+    init {
+        migrateLegacySheetsToPages()
+    }
+
+    private fun pageKey(scope: String, idx: Int): String = "${scope}::p${idx}"
+
+    private fun migrateLegacySheetsToPages() {
+        val legacyKeys = sheets.keys.filter { !it.contains("::p") }.toList()
+        for (k in legacyKeys) {
+            val strokes = sheets.remove(k) ?: continue
+            val p0 = pageKey(k, 0)
+            if (!sheets.containsKey(p0)) {
+                sheets[p0] = strokes
+            }
+        }
+        rebuildPageCounts()
+    }
+
+    private fun rebuildPageCounts() {
+        scopePageCounts.clear()
+        for (k in sheets.keys) {
+            val sep = k.lastIndexOf("::p")
+            if (sep > 0) {
+                val scope = k.substring(0, sep)
+                val idx = k.substring(sep + 3).toIntOrNull() ?: 0
+                val cur = scopePageCounts[scope] ?: 1
+                if (idx + 1 > cur) scopePageCounts[scope] = idx + 1
+            }
+        }
+        if ((scopePageCounts[currentScope] ?: 0) < 1) {
+            scopePageCounts[currentScope] = 1
+        }
+    }
+
+    fun getPageCount(): Int = (scopePageCounts[currentScope] ?: 1).coerceAtLeast(1)
+
+    private fun activePageKey(): String = pageKey(currentScope, currentPageIndex)
+
+    private fun saveCurrentPageToMemory() {
+        sheets[activePageKey()] = canvasView.getStrokesSnapshot().toMutableList()
+    }
+
+    fun addNewPage() {
+        saveCurrentPageToMemory()
+        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        val count = getPageCount()
+        val newIdx = count
+        scopePageCounts[currentScope] = count + 1
+        currentPageIndex = newIdx
+        sheets[activePageKey()] = mutableListOf()
+        canvasView.loadSheetStrokes(emptyList())
+        if (canvasView.inkHidden) setInkHidden(false)
+        syncPageBar()
+        showStatusBanner("Page ${currentPageIndex + 1} / ${getPageCount()}", "Previous page saved in background")
+    }
+
+    fun switchToPage(targetIdx: Int) {
+        val count = getPageCount()
+        val clamped = targetIdx.coerceIn(0, count - 1)
+        if (clamped == currentPageIndex) return
+        saveCurrentPageToMemory()
+        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        currentPageIndex = clamped
+        canvasView.loadSheetStrokes(sheets[activePageKey()].orEmpty())
+        if (canvasView.inkHidden) setInkHidden(false)
+        syncPageBar()
+    }
+
+    fun prevPage() {
+        if (currentPageIndex > 0) switchToPage(currentPageIndex - 1)
+    }
+
+    fun nextPage() {
+        if (currentPageIndex < getPageCount() - 1) switchToPage(currentPageIndex + 1)
+    }
+
+    fun deleteCurrentPage() {
+        val count = getPageCount()
+        if (count <= 1) {
+            canvasView.clearAll()
+            saveCurrentPageToMemory()
+            InkSheetStore.saveSheetsAsync(uiContext, sheets)
+            syncPageBar()
+            showStatusBanner("Page 1 cleared", "Undo anytime if needed")
+            return
+        }
+        // Shift subsequent pages down
+        for (i in currentPageIndex until count - 1) {
+            sheets[pageKey(currentScope, i)] = sheets[pageKey(currentScope, i + 1)] ?: mutableListOf()
+        }
+        sheets.remove(pageKey(currentScope, count - 1))
+        scopePageCounts[currentScope] = count - 1
+        currentPageIndex = currentPageIndex.coerceAtMost(count - 2)
+        canvasView.loadSheetStrokes(sheets[activePageKey()].orEmpty())
+        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        syncPageBar()
+        showStatusBanner("Page removed", "Now on Page ${currentPageIndex + 1} / ${getPageCount()}")
+    }
+
+    private fun getAllPagesForCurrentScope(): List<List<InkStroke>> {
+        saveCurrentPageToMemory()
+        val count = getPageCount()
+        return (0 until count).map { idx -> sheets[pageKey(currentScope, idx)].orEmpty() }
+    }
+
+    private fun syncPageBar() {
+        if (!::pageCounterBtn.isInitialized) return
+        val count = getPageCount()
+        pageCounterBtn.text = "P${currentPageIndex + 1}/$count"
+        prevPageBtn.alpha = if (currentPageIndex > 0) 1.0f else 0.32f
+        nextPageBtn.alpha = if (currentPageIndex < count - 1) 1.0f else 0.32f
+        updateAppPinLabel()
+    }
+
+    fun setInkHidden(hidden: Boolean) {
+        if (canvasView.inkHidden == hidden) return
+        canvasView.inkHidden = hidden
+        if (::eyeChip.isInitialized) {
+            eyeChip.icon = if (hidden) IconChipView.IconType.EYE_HIDDEN else IconChipView.IconType.EYE_VISIBLE
+            eyeChip.isToolActive = hidden
+        }
+        if (hidden) {
+            // Auto-passthrough while writing is hidden so you can read & scroll freely underneath
+            passthroughBeforeHide = isPassthrough
+            if (!isPassthrough) setCanvasTouchable(false)
+            showStatusBanner("Writing hidden", "Tap Eye again to bring Page ${currentPageIndex + 1} back")
+        } else {
+            val prev = passthroughBeforeHide
+            passthroughBeforeHide = null
+            if (prev != null && prev != isPassthrough) {
+                setCanvasTouchable(!prev)
+            }
+        }
+    }
 
     fun attach(startInGlassPad: Boolean) {
         if (isAttached) return
@@ -159,7 +305,7 @@ class DualWindowOverlayHost(
             addView(
                 glassMoveHandle,
                 FrameLayout.LayoutParams(
-                    (88 * dp).toInt(),
+                    (104 * dp).toInt(),
                     (28 * dp).toInt(),
                     Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 ).apply { topMargin = (8 * dp).toInt() }
@@ -167,10 +313,13 @@ class DualWindowOverlayHost(
             addView(
                 glassResizeHandle,
                 FrameLayout.LayoutParams(
-                    (44 * dp).toInt(),
-                    (44 * dp).toInt(),
+                    (40 * dp).toInt(),
+                    (40 * dp).toInt(),
                     Gravity.BOTTOM or Gravity.END
-                )
+                ).apply {
+                    marginEnd = (6 * dp).toInt()
+                    bottomMargin = (6 * dp).toInt()
+                }
             )
         }
 
@@ -184,10 +333,12 @@ class DualWindowOverlayHost(
             }
             toolbarView.animate().alpha(if (drawing) 0.16f else 0.98f).setDuration(110).start()
         }
-        // Restore persisted strokes for current sheet
-        sheets[currentSheetKey]?.let { if (it.isNotEmpty()) canvasView.loadSheetStrokes(it) }
+
+        // Restore persisted strokes for current page
+        sheets[activePageKey()]?.let { if (it.isNotEmpty()) canvasView.loadSheetStrokes(it) }
         canvasView.onStrokesMutated = {
-            sheets[currentSheetKey] = canvasView.getStrokesSnapshot().toMutableList()
+            saveCurrentPageToMemory()
+            updateAppPinLabel()
         }
         canvasView.onHistoryChanged = { canUndo, canRedo, _ ->
             undoChip.isToolEnabled = canUndo
@@ -201,13 +352,14 @@ class DualWindowOverlayHost(
         isAttached = true
         syncToolStates()
         syncModePill()
+        syncPageBar()
         updateGlassBackground()
         onPassthroughModeChanged?.invoke(isPassthrough, isGlassPad)
     }
 
     fun detach() {
         if (!isAttached) return
-        sheets[currentSheetKey] = canvasView.getStrokesSnapshot().toMutableList()
+        saveCurrentPageToMemory()
         InkSheetStore.saveSheetsAsync(uiContext, sheets)
         hideCaptureHud()
         runCatching { wm.removeViewImmediate(toolbarView) }
@@ -220,6 +372,7 @@ class DualWindowOverlayHost(
         popoverContainer.visibility = if (open) View.VISIBLE else View.GONE
         if (open) {
             updatePreviewAndSliders()
+            updateAppPinLabel()
         }
     }
 
@@ -312,10 +465,12 @@ class DualWindowOverlayHost(
         hiChip.isToolActive = (b == BrushType.HIGHLIGHTER)
         arrowChip.isToolActive = (b == BrushType.ARROW)
         laserChip.isToolActive = (b == BrushType.LASER)
-        if (::spotlightChip.isInitialized) spotlightChip.isToolActive = (b == BrushType.SPOTLIGHT)
-        if (::redactChip.isInitialized) redactChip.isToolActive = (b == BrushType.REDACT)
-        if (::calloutChip.isInitialized) calloutChip.isToolActive = (b == BrushType.CALLOUT)
+        spotlightChip.isToolActive = (b == BrushType.SPOTLIGHT)
+        redactChip.isToolActive = (b == BrushType.REDACT)
+        calloutChip.isToolActive = (b == BrushType.CALLOUT)
         eraserChip.isToolActive = (b == BrushType.ERASER)
+        fadeChip.isToolActive = canvasView.vanishingInkEnabled
+        appPinChip.isToolActive = appPinEnabled
         colorChip.tintColor = canvasView.activeColor
         colorChip.invalidate()
         miniOrbView.accentColor = if (isPassthrough) modePill.mode.color else canvasView.activeColor
@@ -358,14 +513,15 @@ class DualWindowOverlayHost(
     private fun buildGlassMoveHandle(): TextView {
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         return TextView(uiContext).apply {
-            text = "≡  DRAG"
-            textSize = 10f
+            text = "\u2261 MOVE PAD"
+            textSize = 9.5f
             gravity = Gravity.CENTER
+            visibility = View.GONE
             setTextColor(0xFFE2E8F0.toInt())
             background = GradientDrawable().apply {
-                setColor(0xD90B1220.toInt())
+                setColor(0xE60B1220.toInt())
                 cornerRadius = 14 * dp
-                setStroke((1 * dp).toInt(), 0x9938BDF8.toInt())
+                setStroke((1.2f * dp).toInt(), 0xAA38BDF8.toInt())
             }
             setOnTouchListener { _, ev ->
                 when (ev.actionMasked) {
@@ -390,10 +546,16 @@ class DualWindowOverlayHost(
     private fun buildGlassResizeHandle(): TextView {
         var downX = 0f; var downY = 0f; var startW = 0; var startH = 0
         return TextView(uiContext).apply {
-            text = "◢"
-            textSize = 15f
+            text = "\u2922"
+            textSize = 14f
             gravity = Gravity.CENTER
+            visibility = View.GONE
             setTextColor(0xFF38BDF8.toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xE60B1220.toInt())
+                setStroke((1.2f * dp).toInt(), 0xAA38BDF8.toInt())
+            }
             setOnTouchListener { _, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -446,18 +608,102 @@ class DualWindowOverlayHost(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (12 * dp).toInt()
-            y = (78 * dp).toInt()
+            x = (10 * dp).toInt()
+            y = (76 * dp).toInt()
             if (blurOk && Build.VERSION.SDK_INT >= 31) {
                 blurBehindRadius = 28
             }
         }
     }
 
-    private fun attachDragListener(
+    private fun moveToolbarBy(startX: Int, startY: Int, dx: Int, dy: Int) {
+        val b = wm.currentWindowMetrics.bounds
+        val maxX = (b.width() - toolbarView.width).coerceAtLeast(0)
+        val maxY = (b.height() - toolbarView.height).coerceAtLeast(0)
+        toolbarParams.x = (startX + dx).coerceIn(0, maxX)
+        toolbarParams.y = (startY + dy).coerceIn(0, maxY)
+        if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
+    }
+
+    /**
+     * Drag-anywhere container: dragging > 10dp anywhere on the dock (outside continuous sliders)
+     * smoothly repositions the floating dock without needing to hunt for a tiny grip handle.
+     */
+    private inner class DraggableDockLayout(ctx: Context) : LinearLayout(ctx) {
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var startX = 0
+        private var startY = 0
+        private var dragging = false
+        private val slopPx = 10f * dp
+
+        private fun isTouchInsideSliders(rawX: Float, rawY: Float): Boolean {
+            if (!popoverOpen) return false
+            val loc = IntArray(2)
+            for (slider in listOf(widthSlider, opacitySlider)) {
+                slider.getLocationOnScreen(loc)
+                if (rawX >= loc[0] && rawX <= loc[0] + slider.width &&
+                    rawY >= loc[1] - 8 * dp && rawY <= loc[1] + slider.height + 8 * dp
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startX = toolbarParams.x
+                    startY = toolbarParams.y
+                    dragging = false
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (isTouchInsideSliders(downRawX, downRawY)) return false
+                    val dist = hypot((ev.rawX - downRawX).toDouble(), (ev.rawY - downRawY).toDouble())
+                    if (dist > slopPx) {
+                        dragging = true
+                        return true
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    return false
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startX = toolbarParams.x
+                    startY = toolbarParams.y
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    moveToolbarBy(startX, startY, (ev.rawX - downRawX).toInt(), (ev.rawY - downRawY).toInt())
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    return true
+                }
+            }
+            return super.onTouchEvent(ev)
+        }
+    }
+
+    private fun attachOrbDragListener(
         handle: View,
-        onTap: (() -> Unit)? = null,
-        onLongPress: (() -> Unit)? = null
+        onTap: () -> Unit,
+        onLongPress: () -> Unit
     ) {
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         var moved = false; var longFired = false
@@ -465,7 +711,7 @@ class DualWindowOverlayHost(
             if (!moved) {
                 longFired = true
                 handle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                onLongPress?.invoke()
+                onLongPress()
             }
         }
         handle.setOnTouchListener { _, ev ->
@@ -473,29 +719,23 @@ class DualWindowOverlayHost(
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX; downY = ev.rawY
                     startX = toolbarParams.x; startY = toolbarParams.y
-                    moved = false
-                    longFired = false
-                    if (onLongPress != null) handler.postDelayed(lpRunnable, 420L)
+                    moved = false; longFired = false
+                    handler.postDelayed(lpRunnable, 420L)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - downX).toInt()
                     val dy = (ev.rawY - downY).toInt()
-                    if (abs(dx) > 6 || abs(dy) > 6) {
+                    if (abs(dx) > 8 || abs(dy) > 8) {
                         moved = true
                         handler.removeCallbacks(lpRunnable)
                     }
-                    val b = wm.currentWindowMetrics.bounds
-                    val maxX = (b.width() - toolbarView.width).coerceAtLeast(0)
-                    val maxY = (b.height() - toolbarView.height).coerceAtLeast(0)
-                    toolbarParams.x = (startX + dx).coerceIn(0, maxX)
-                    toolbarParams.y = (startY + dy).coerceIn(0, maxY)
-                    wm.updateViewLayout(toolbarView, toolbarParams)
+                    moveToolbarBy(startX, startY, dx, dy)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(lpRunnable)
-                    if (!moved && !longFired) onTap?.invoke()
+                    if (!moved && !longFired) onTap()
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -507,12 +747,42 @@ class DualWindowOverlayHost(
         }
     }
 
+    private fun makeMiniPillBtn(
+        label: String,
+        textColorHex: Int,
+        bgColorHex: Int,
+        strokeColorHex: Int = 0x3394A3B8,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(uiContext).apply {
+            text = label
+            textSize = 10.5f
+            paint.isFakeBoldText = true
+            gravity = Gravity.CENTER
+            setTextColor(textColorHex)
+            setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
+            background = GradientDrawable().apply {
+                setColor(bgColorHex)
+                cornerRadius = 10 * dp
+                setStroke((1 * dp).toInt(), strokeColorHex)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                (24 * dp).toInt()
+            ).apply {
+                marginStart = (2 * dp).toInt()
+                marginEnd = (2 * dp).toInt()
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
     private fun buildToolbar(): FrameLayout {
         val wrapper = FrameLayout(uiContext)
         val screenWidthDp = wm.currentWindowMetrics.bounds.width() / dp
-        val chipSizeDp = if (screenWidthDp < 420f) 27.5f else 31f
+        val chipSizeDp = if (screenWidthDp < 420f) 24.5f else 29f
 
-        // 1. Magnetic Edge-Snap Mini-Orb (tap to expand, long-press to toggle DRAW / SCROLL!)
+        // 1. Magnetic Edge-Snap Mini-Orb (tap to expand, long-press to toggle DRAW / SCROLL)
         miniOrbView = IconChipView(
             uiContext,
             IconChipView.IconType.PEN,
@@ -530,42 +800,36 @@ class DualWindowOverlayHost(
             elevation = 14 * dp
             layoutParams = FrameLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt())
         }
-        attachDragListener(
+        attachOrbDragListener(
             handle = miniOrbView,
             onTap = { toggleCollapseToOrb(false) },
             onLongPress = { setCanvasTouchable(isPassthrough) }
         )
 
-        // 2. Flagship Single-Bar Liquid-Glass Dock
-        fullDockLayout = LinearLayout(uiContext).apply {
+        // 2. Drag-Anywhere Liquid-Glass Dock
+        fullDockLayout = DraggableDockLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
             background = GradientDrawable().apply {
-                setColor(0xE6070D1A.toInt())
-                cornerRadius = 22 * dp
+                setColor(0xEB070D1A.toInt())
+                cornerRadius = 20 * dp
                 setStroke((1.15f * dp).toInt(), 0x6638BDF8)
             }
             elevation = 16 * dp
         }
 
-        // Row 1: Primary Bar (~344dp on phone, fits any portrait phone without clipping!)
+        // ROW 1: Mode Pill + Core Brushes + Color + Undo + EYE (Hide Writing!) + SAVE + Orb + Close
         val row1 = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val dragChip = IconChipView(uiContext, IconChipView.IconType.DRAG_GRIP, 0xFF94A3B8.toInt(), chipDp = 22f)
-        attachDragListener(dragChip) { setPopoverVisible(!popoverOpen) }
-        row1.addView(dragChip)
-
-        // Unmistakable 1-tap DRAW / SCROLL / S PEN mode pill right on Row 1!
         modePill = ScrollDrawPillView(uiContext).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = (2 * dp).toInt()
-                marginEnd = (3 * dp).toInt()
+                marginEnd = (2 * dp).toInt()
             }
             setOnClickListener { setCanvasTouchable(isPassthrough) }
         }
@@ -575,10 +839,6 @@ class DualWindowOverlayHost(
             setOnClickListener { selectBrush(BrushType.PEN) }
         }
         row1.addView(penChip)
-
-        fountainChip = IconChipView(uiContext, IconChipView.IconType.FOUNTAIN, chipDp = 31f).apply {
-            setOnClickListener { selectBrush(BrushType.FOUNTAIN); setPopoverVisible(false) }
-        }
 
         hiChip = IconChipView(uiContext, IconChipView.IconType.HIGHLIGHTER, 0xFFFACC15.toInt(), 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.HIGHLIGHTER) }
@@ -600,16 +860,19 @@ class DualWindowOverlayHost(
         }
         row1.addView(colorChip)
 
-        undoChip = IconChipView(uiContext, IconChipView.IconType.UNDO, 0xFFE2E8F0.toInt(), chipDp = chipSizeDp).apply {
-            setOnClickListener { canvasView.undo() }
-        }
-        row1.addView(undoChip)
 
+        // Promoted EYE (Hide/Show Writing) directly onto Row 1!
+        eyeChip = IconChipView(uiContext, IconChipView.IconType.EYE_VISIBLE, 0xFFCBD5E1.toInt(), 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
+            setOnClickListener { setInkHidden(!canvasView.inkHidden) }
+        }
+        row1.addView(eyeChip)
+
+        // Promoted 1-Tap Emerald SAVE (Tap = Composite Shot, Long-press = Export All Pages PDF)
         primarySaveChip = IconChipView(uiContext, IconChipView.IconType.COMPOSITE_SHOT, 0xFF34D399.toInt(), 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { triggerPrimarySave() }
             setOnLongClickListener {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                triggerTightCutout(null)
+                triggerExportAllPagesPdf()
                 true
             }
         }
@@ -625,14 +888,62 @@ class DualWindowOverlayHost(
         }
         row1.addView(closeBtn)
 
-        // 3. On-Demand Style & Studio Popover (collapsed by default — zero screen clutter!)
+        // ROW 2: Slim Multi-Page Notebook Strip (Prev / Page N/M / Next / + Page | Redo | Clear | Drag)
+        val row2 = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((2 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt(), 0)
+        }
+
+        prevPageBtn = makeMiniPillBtn("\u25C0", 0xFFE2E8F0.toInt(), 0xFF1E293B.toInt()) { prevPage() }
+        pageCounterBtn = makeMiniPillBtn("P1/1", 0xFF38BDF8.toInt(), 0xFF0F172A.toInt(), 0x6638BDF8.toInt()) {
+            setPopoverVisible(!popoverOpen)
+        }
+        nextPageBtn = makeMiniPillBtn("\u25B6", 0xFFE2E8F0.toInt(), 0xFF1E293B.toInt()) { nextPage() }
+        newPageBtn = makeMiniPillBtn("+ PAGE", 0xFF040812.toInt(), 0xFF34D399.toInt(), 0xFF34D399.toInt()) {
+            addNewPage()
+        }
+
+        row2.addView(prevPageBtn)
+        row2.addView(pageCounterBtn)
+        row2.addView(nextPageBtn)
+        row2.addView(newPageBtn)
+
+        // Flexible spacer
+        row2.addView(View(uiContext).apply {
+            layoutParams = LinearLayout.LayoutParams((8 * dp).toInt(), 1)
+        })
+
+        undoChip = IconChipView(uiContext, IconChipView.IconType.UNDO, 0xFFE2E8F0.toInt(), chipDp = 24f).apply {
+            setOnClickListener { canvasView.undo() }
+        }
+        row2.addView(undoChip)
+
+        redoChip = IconChipView(uiContext, IconChipView.IconType.REDO, 0xFF94A3B8.toInt(), chipDp = 24f).apply {
+            setOnClickListener { canvasView.redo() }
+        }
+        row2.addView(redoChip)
+
+        val clearChip = IconChipView(uiContext, IconChipView.IconType.CLEAR_TRASH, 0xFFFCA5A5.toInt(), chipDp = 24f).apply {
+            setOnClickListener { canvasView.clearAll() }
+        }
+        row2.addView(clearChip)
+
+        val dragHint = TextView(uiContext).apply {
+            text = "\u2261"
+            textSize = 13f
+            setTextColor(0xFF64748B.toInt())
+            setPadding((4 * dp).toInt(), 0, (2 * dp).toInt(), 0)
+        }
+        row2.addView(dragHint)
+
+        // 3. On-Demand Style & Edge Studio Popover
         popoverContainer = LinearLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding((4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt())
         }
 
-        // Hairline divider
         popoverContainer.addView(View(uiContext).apply {
             setBackgroundColor(0x2A94A3B8)
             layoutParams = LinearLayout.LayoutParams(
@@ -641,12 +952,11 @@ class DualWindowOverlayHost(
             ).apply { bottomMargin = (8 * dp).toInt() }
         })
 
-        // Live Stroke Preview Curve
         livePreview = LiveStrokePreviewView(uiContext).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (38 * dp).toInt()
-            ).apply { bottomMargin = (8 * dp).toInt() }
+                (34 * dp).toInt()
+            ).apply { bottomMargin = (6 * dp).toInt() }
         }
         popoverContainer.addView(livePreview)
 
@@ -654,7 +964,7 @@ class DualWindowOverlayHost(
         val swatchRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, (2 * dp).toInt(), 0, (8 * dp).toInt())
+            setPadding(0, (2 * dp).toInt(), 0, (6 * dp).toInt())
         }
         swatchViews.clear()
         for (col in palette) {
@@ -676,7 +986,7 @@ class DualWindowOverlayHost(
         }
         popoverContainer.addView(swatchRow)
 
-        // Continuous Stroke Width Slider
+        // Continuous Sliders
         widthValueLabel = makeSliderValueLabel()
         widthSlider = InkSliderView(uiContext, 1.5f, 32f, canvasView.baseStrokeWidth, canvasView.activeColor) { v ->
             canvasView.baseStrokeWidth = v
@@ -686,7 +996,6 @@ class DualWindowOverlayHost(
         }
         popoverContainer.addView(makeSliderRow("SIZE", widthSlider, widthValueLabel))
 
-        // Continuous Opacity Slider
         opacityValueLabel = makeSliderValueLabel()
         opacitySlider = InkSliderView(uiContext, 0.15f, 1.0f, canvasView.activeOpacity, canvasView.activeColor) { v ->
             canvasView.activeOpacity = v
@@ -696,45 +1005,78 @@ class DualWindowOverlayHost(
         }
         popoverContainer.addView(makeSliderRow("OPACITY", opacitySlider, opacityValueLabel))
 
-        // Studio Utility Strip (Redo, Laser, Hide Eye, Glass Pad, Frosted Blur, Export PNG/SVG, Shot, Clear)
+        // Edge Tools Row (Fountain, Laser, Spotlight, Redact, Step Callout, Fade 2.6s, App-Pin, Cutout)
+        val edgeRow = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, (4 * dp).toInt(), 0, (2 * dp).toInt())
+        }
+
+        fountainChip = IconChipView(uiContext, IconChipView.IconType.FOUNTAIN, 0xFFE2E8F0.toInt(), 0xFF38BDF8.toInt(), chipDp = 27f).apply {
+            setOnClickListener { selectBrush(BrushType.FOUNTAIN); setPopoverVisible(false) }
+        }
+        laserChip = IconChipView(uiContext, IconChipView.IconType.LASER, 0xFFFB7185.toInt(), 0xFFFB7185.toInt(), chipDp = 27f).apply {
+            setOnClickListener { selectBrush(BrushType.LASER); setPopoverVisible(false) }
+        }
+        spotlightChip = IconChipView(uiContext, IconChipView.IconType.SPOTLIGHT, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt(), chipDp = 27f).apply {
+            setOnClickListener { selectBrush(BrushType.SPOTLIGHT); setPopoverVisible(false) }
+        }
+        redactChip = IconChipView(uiContext, IconChipView.IconType.REDACT, 0xFFF43F5E.toInt(), 0xFFF43F5E.toInt(), chipDp = 27f).apply {
+            setOnClickListener { selectBrush(BrushType.REDACT); setPopoverVisible(false) }
+        }
+        calloutChip = IconChipView(uiContext, IconChipView.IconType.CALLOUT, 0xFFA78BFA.toInt(), 0xFFA78BFA.toInt(), chipDp = 27f).apply {
+            setOnClickListener { selectBrush(BrushType.CALLOUT); setPopoverVisible(false) }
+        }
+        fadeChip = IconChipView(uiContext, IconChipView.IconType.FADE_INK, 0xFFFACC15.toInt(), 0xFFFACC15.toInt(), chipDp = 27f).apply {
+            setOnClickListener {
+                canvasView.vanishingInkEnabled = !canvasView.vanishingInkEnabled
+                isToolActive = canvasView.vanishingInkEnabled
+                showStatusBanner(
+                    if (canvasView.vanishingInkEnabled) "Vanishing Ink ON" else "Vanishing Ink OFF",
+                    if (canvasView.vanishingInkEnabled) "Strokes dissolve after 2.6s" else "Strokes stay on page"
+                )
+            }
+        }
+        appPinChip = IconChipView(uiContext, IconChipView.IconType.APP_PIN, 0xFF34D399.toInt(), 0xFF34D399.toInt(), chipDp = 27f).apply {
+            setOnClickListener { toggleAppPin() }
+        }
+        cutoutChip = IconChipView(uiContext, IconChipView.IconType.CUTOUT_CROP, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt(), chipDp = 27f).apply {
+            setOnClickListener {
+                setPopoverVisible(false)
+                triggerTightCutout(null)
+            }
+        }
+
+        edgeRow.addView(fountainChip)
+        edgeRow.addView(laserChip)
+        edgeRow.addView(spotlightChip)
+        edgeRow.addView(redactChip)
+        edgeRow.addView(calloutChip)
+        edgeRow.addView(fadeChip)
+        edgeRow.addView(appPinChip)
+        edgeRow.addView(cutoutChip)
+        popoverContainer.addView(edgeRow)
+
+        // Utility & Notebook Actions Row (Glass Pad, Blur, Ink PNG, Export All PDF, Del Page)
         val utilRow = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, (4 * dp).toInt(), 0, 0)
+            setPadding(0, (4 * dp).toInt(), 0, (2 * dp).toInt())
         }
-
-        redoChip = IconChipView(uiContext, IconChipView.IconType.REDO, 0xFF94A3B8.toInt(), chipDp = 31f).apply {
-            setOnClickListener { canvasView.redo() }
-        }
-        utilRow.addView(redoChip)
-
-        laserChip = IconChipView(uiContext, IconChipView.IconType.LASER, 0xFFFB7185.toInt(), 0xFFFB7185.toInt(), chipDp = 31f).apply {
-            setOnClickListener { selectBrush(BrushType.LASER) }
-        }
-        utilRow.addView(laserChip)
-
-        eyeChip = IconChipView(uiContext, IconChipView.IconType.EYE_VISIBLE, 0xFFCBD5E1.toInt(), 0xFFFACC15.toInt(), chipDp = 31f).apply {
-            setOnClickListener {
-                canvasView.inkHidden = !canvasView.inkHidden
-                icon = if (canvasView.inkHidden) IconChipView.IconType.EYE_HIDDEN else IconChipView.IconType.EYE_VISIBLE
-                isToolActive = canvasView.inkHidden
-            }
-        }
-        utilRow.addView(eyeChip)
 
         padChip = IconChipView(
             uiContext,
             if (isGlassPad) IconChipView.IconType.GLASS_PAD else IconChipView.IconType.FULL_SCREEN,
             0xFFCBD5E1.toInt(),
             0xFF38BDF8.toInt(),
-            chipDp = 31f
+            chipDp = 27f
         ).apply {
             isToolActive = isGlassPad
             setOnClickListener { toggleGlassPadMode() }
         }
         utilRow.addView(padChip)
 
-        blurChip = IconChipView(uiContext, IconChipView.IconType.FROSTED_BLUR, 0xFFCBD5E1.toInt(), 0xFFA78BFA.toInt(), chipDp = 31f).apply {
+        blurChip = IconChipView(uiContext, IconChipView.IconType.FROSTED_BLUR, 0xFFCBD5E1.toInt(), 0xFFA78BFA.toInt(), chipDp = 27f).apply {
             setOnClickListener {
                 frostedLevel = (frostedLevel + 1) % 3
                 isToolActive = frostedLevel > 0
@@ -743,47 +1085,50 @@ class DualWindowOverlayHost(
         }
         utilRow.addView(blurChip)
 
-        val pngChip = IconChipView(uiContext, IconChipView.IconType.EXPORT_PNG, 0xFF38BDF8.toInt(), chipDp = 31f).apply {
+        val pngChip = IconChipView(uiContext, IconChipView.IconType.EXPORT_PNG, 0xFF38BDF8.toInt(), chipDp = 27f).apply {
             setOnClickListener {
                 setPopoverVisible(false)
-                canvasView.triggerShutterFlash()
-                InkExporter.exportTransparentPngAsync(uiContext, canvasView, copyToClipboard = true) { res ->
-                    showCaptureHud(res)
+                if (canvasView.getStrokesSnapshot().isEmpty()) {
+                    showCaptureHud(ExportResult(false, "Page is blank", "Write something before saving ink PNG"))
+                } else {
+                    canvasView.triggerShutterFlash()
+                    InkExporter.exportTransparentPngAsync(uiContext, canvasView, copyToClipboard = true) { res ->
+                        showCaptureHud(res)
+                    }
                 }
             }
             setOnLongClickListener {
                 setPopoverVisible(false)
-                InkExporter.exportSvgAsync(uiContext, canvasView) { res ->
-                    showCaptureHud(res)
-                }
+                InkExporter.exportSvgAsync(uiContext, canvasView) { res -> showCaptureHud(res) }
                 true
             }
         }
         utilRow.addView(pngChip)
 
-        val shotChip = IconChipView(uiContext, IconChipView.IconType.COMPOSITE_SHOT, 0xFF34D399.toInt(), chipDp = 31f).apply {
-            setOnClickListener {
-                setPopoverVisible(false)
-                triggerPrimarySave()
-            }
-            setOnLongClickListener {
-                setPopoverVisible(false)
-                InkExporter.exportPdfAsync(uiContext, canvasView) { res ->
-                    showCaptureHud(res)
-                }
-                true
-            }
+        val pdfAllBtn = makeMiniPillBtn("PDF ALL", 0xFF040812.toInt(), 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt()) {
+            setPopoverVisible(false)
+            triggerExportAllPagesPdf()
         }
-        utilRow.addView(shotChip)
+        utilRow.addView(pdfAllBtn)
 
-        val clearChip = IconChipView(uiContext, IconChipView.IconType.CLEAR_TRASH, 0xFFFCA5A5.toInt(), chipDp = 31f).apply {
-            setOnClickListener { canvasView.clearAll() }
+        val delPageBtn = makeMiniPillBtn("DEL PAGE", 0xFFFCA5A5.toInt(), 0xFF1E293B.toInt(), 0x55FB7185.toInt()) {
+            deleteCurrentPage()
         }
-        utilRow.addView(clearChip)
+        utilRow.addView(delPageBtn)
 
         popoverContainer.addView(utilRow)
 
+        // Status / Layer Footer
+        appPinLabel = TextView(uiContext).apply {
+            textSize = 9.5f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding(0, (4 * dp).toInt(), 0, (1 * dp).toInt())
+        }
+        popoverContainer.addView(appPinLabel)
+
         fullDockLayout.addView(row1)
+        fullDockLayout.addView(row2)
         fullDockLayout.addView(popoverContainer)
 
         wrapper.addView(fullDockLayout)
@@ -793,7 +1138,7 @@ class DualWindowOverlayHost(
 
     private fun selectBrush(brush: BrushType) {
         canvasView.activeBrush = brush
-        // On finger-only devices, tapping a brush while in SCROLL mode immediately switches back to DRAW!
+        if (canvasView.inkHidden) setInkHidden(false)
         if (isPassthrough && !stylusSplitCapable) {
             setCanvasTouchable(true)
         }
@@ -802,7 +1147,6 @@ class DualWindowOverlayHost(
 
     private fun toggleGlassPadMode() {
         isGlassPad = !isGlassPad
-        // Fix Glass Pad dead-window bug: Glass Pad must ALWAYS be touchable so you can draw, drag, and resize it.
         if (isGlassPad && isPassthrough) {
             isPassthrough = false
         } else if (!isGlassPad && stylusSplitCapable) {
@@ -842,7 +1186,7 @@ class DualWindowOverlayHost(
                 setTextColor(0xFF94A3B8.toInt())
                 layoutParams = LinearLayout.LayoutParams((46 * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
             })
-            addView(slider, LinearLayout.LayoutParams(0, (26 * dp).toInt(), 1f))
+            addView(slider, LinearLayout.LayoutParams(0, (24 * dp).toInt(), 1f))
             addView(valueView)
         }
     }
@@ -882,39 +1226,43 @@ class DualWindowOverlayHost(
     fun onForegroundAppChanged(pkg: String) {
         currentForegroundPkg = pkg
         if (!appPinEnabled || !isAttached) return
-        handler.post {
-            switchSheetTo(pkg)
-        }
+        handler.post { switchScopeTo(pkg) }
     }
 
     private fun toggleAppPin() {
         appPinEnabled = !appPinEnabled
-        if (::appPinChip.isInitialized) appPinChip.isToolActive = appPinEnabled
+        appPinChip.isToolActive = appPinEnabled
         val target = if (appPinEnabled && !currentForegroundPkg.isNullOrBlank()) currentForegroundPkg!! else InkSheetStore.GLOBAL_SHEET
-        switchSheetTo(target)
-        showStatusBanner(if (appPinEnabled) "App-Pin ON ? ${shortAppName(target)}" else "App-Pin OFF ? Global Sheet")
+        switchScopeTo(target)
+        showStatusBanner(
+            if (appPinEnabled) "App-Pin ON \u2022 ${shortAppName(target)}" else "App-Pin OFF \u2022 Global Notebook",
+            "Separate multi-page deck per app"
+        )
     }
 
-    private fun switchSheetTo(newKey: String) {
-        if (newKey == currentSheetKey) {
-            updateAppPinLabel()
+    private fun switchScopeTo(newScope: String) {
+        if (newScope == currentScope) {
+            syncPageBar()
             return
         }
-        sheets[currentSheetKey] = canvasView.getStrokesSnapshot().toMutableList()
+        saveCurrentPageToMemory()
         InkSheetStore.saveSheetsAsync(uiContext, sheets)
-        currentSheetKey = newKey
-        val nextStrokes = sheets[newKey].orEmpty()
-        canvasView.loadSheetStrokes(nextStrokes)
-        updateAppPinLabel()
+        currentScope = newScope
+        if ((scopePageCounts[currentScope] ?: 0) < 1) scopePageCounts[currentScope] = 1
+        currentPageIndex = 0
+        canvasView.loadSheetStrokes(sheets[activePageKey()].orEmpty())
+        syncPageBar()
     }
 
     private fun updateAppPinLabel() {
         if (!::appPinLabel.isInitialized) return
-        appPinLabel.text = if (appPinEnabled && currentSheetKey != InkSheetStore.GLOBAL_SHEET) {
-            "Pinned to: ${shortAppName(currentSheetKey)} (${canvasView.getStrokesSnapshot().size} strokes)"
+        val strokeCount = canvasView.getStrokesSnapshot().size
+        val scopeLabel = if (appPinEnabled && currentScope != InkSheetStore.GLOBAL_SHEET) {
+            "Pinned: ${shortAppName(currentScope)}"
         } else {
-            "Layer: Global ? auto-saved (${canvasView.getStrokesSnapshot().size} strokes)"
+            "Notebook: Global"
         }
+        appPinLabel.text = "$scopeLabel \u2022 Page ${currentPageIndex + 1}/${getPageCount()} ($strokeCount strokes) \u2022 Auto-saved"
     }
 
     private fun shortAppName(pkg: String): String {
@@ -927,6 +1275,10 @@ class DualWindowOverlayHost(
         if (onCompositeScreenshotRequest != null) {
             onCompositeScreenshotRequest.invoke()
         } else {
+            if (canvasView.getStrokesSnapshot().isEmpty()) {
+                showCaptureHud(ExportResult(false, "Nothing to save", "Write on the page first (or enable Accessibility for full screen shots)"))
+                return
+            }
             canvasView.triggerShutterFlash()
             InkExporter.exportTransparentPngAsync(uiContext, canvasView, copyToClipboard = true) { res ->
                 showCaptureHud(res)
@@ -934,15 +1286,31 @@ class DualWindowOverlayHost(
         }
     }
 
+    private fun triggerExportAllPagesPdf() {
+        val pages = getAllPagesForCurrentScope()
+        if (pages.all { it.isEmpty() }) {
+            showCaptureHud(ExportResult(false, "All pages are blank", "Write on at least one page first"))
+            return
+        }
+        canvasView.triggerShutterFlash()
+        InkExporter.exportAllPagesPdfAsync(uiContext, canvasView, pages) { res ->
+            showCaptureHud(res)
+        }
+    }
+
     private fun triggerTightCutout(bg: Bitmap?) {
+        if (canvasView.getStrokesSnapshot().isEmpty()) {
+            showCaptureHud(ExportResult(false, "Page is blank", "Draw something first to crop a cutout"))
+            return
+        }
         canvasView.triggerShutterFlash()
         InkExporter.exportTightCutoutPngAsync(uiContext, canvasView, backgroundBitmap = bg, copyToClipboard = true) { res ->
             showCaptureHud(res)
         }
     }
 
-    private fun showStatusBanner(msg: String) {
-        showCaptureHud(ExportResult(ok = true, title = msg, subtitle = "InkGlass v4.0", contentUri = null))
+    private fun showStatusBanner(title: String, subtitle: String = "InkGlass v5.0") {
+        showCaptureHud(ExportResult(ok = true, title = title, subtitle = subtitle, contentUri = null))
     }
 
     fun showCaptureHud(result: ExportResult, cutoutBg: Bitmap? = null) {
@@ -952,9 +1320,9 @@ class DualWindowOverlayHost(
             val card = LinearLayout(uiContext).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+                setPadding((12 * dp).toInt(), (9 * dp).toInt(), (12 * dp).toInt(), (9 * dp).toInt())
                 background = GradientDrawable().apply {
-                    setColor(0xF2070D1A.toInt())
+                    setColor(0xF5070D1A.toInt())
                     cornerRadius = 18 * dp
                     setStroke((1.5f * dp).toInt(), if (result.ok) 0xCC34D399.toInt() else 0xCCF43F5E.toInt())
                 }
@@ -970,7 +1338,7 @@ class DualWindowOverlayHost(
                         cornerRadius = 8 * dp
                     }
                     clipToOutline = true
-                    layoutParams = LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()).apply {
+                    layoutParams = LinearLayout.LayoutParams((42 * dp).toInt(), (42 * dp).toInt()).apply {
                         marginEnd = (10 * dp).toInt()
                     }
                 }
@@ -985,9 +1353,10 @@ class DualWindowOverlayHost(
                 ).apply { marginEnd = (10 * dp).toInt() }
             }
             textCol.addView(TextView(uiContext).apply {
-                text = if (result.ok) "? ${result.title}" else "? ${result.title}"
+                val prefix = if (result.ok) "\u2713" else "\u2715"
+                text = "$prefix ${result.title}"
                 setTextColor(if (result.ok) 0xFF34D399.toInt() else 0xFFFB7185.toInt())
-                textSize = 12.5f
+                textSize = 12f
                 paint.isFakeBoldText = true
             })
             textCol.addView(TextView(uiContext).apply {
@@ -1002,9 +1371,9 @@ class DualWindowOverlayHost(
                 val btn = TextView(uiContext).apply {
                     text = label
                     setTextColor(fgHex)
-                    textSize = 11f
+                    textSize = 10.5f
                     paint.isFakeBoldText = true
-                    setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+                    setPadding((9 * dp).toInt(), (6 * dp).toInt(), (9 * dp).toInt(), (6 * dp).toInt())
                     background = GradientDrawable().apply {
                         setColor(bgHex)
                         cornerRadius = 10 * dp
@@ -1013,9 +1382,7 @@ class DualWindowOverlayHost(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { marginStart = (6 * dp).toInt() }
-                    setOnClickListener {
-                        onClick()
-                    }
+                    setOnClickListener { onClick() }
                 }
                 card.addView(btn)
             }
@@ -1058,7 +1425,7 @@ class DualWindowOverlayHost(
                 wm.addView(card, params)
                 captureHudView = card
                 handler.removeCallbacks(dismissHudRunnable)
-                handler.postDelayed(dismissHudRunnable, if (result.contentUri != null) 5200L else 2600L)
+                handler.postDelayed(dismissHudRunnable, if (result.contentUri != null) 5000L else 2400L)
             }
         }
     }

@@ -1,4 +1,4 @@
-package com.dualplane.inkglass
+﻿package com.dualplane.inkglass
 
 import android.app.Activity
 import android.content.Context
@@ -21,7 +21,7 @@ import com.dualplane.inkglass.overlay.InkAccessibilityService
 import com.dualplane.inkglass.overlay.InkOverlayService
 
 /**
- * InkGlass v4.0.0 — Obsidian Liquid-Glass Control Center.
+ * InkGlass v5.0.0 â€” Obsidian Liquid-Glass Control Center.
  * Features live tri-state Accessibility binding detection (BOUND / REBINDING / DISABLED),
  * AccessibilityStateChangeListener + service bind listeners, and instant 1-tap launch.
  */
@@ -67,7 +67,7 @@ class MainActivity : Activity() {
 
         // Header Pill
         val deviceHasStylus = hasHardwareStylus()
-        val deviceTag = "${Build.MODEL} · ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} · v3.0"
+        val deviceTag = "${Build.MODEL} Â· ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} Â· v3.0"
         root.addView(TextView(this).apply {
             text = "  $deviceTag  "
             textSize = 11.5f
@@ -92,7 +92,7 @@ class MainActivity : Activity() {
         })
 
         root.addView(TextView(this).apply {
-            text = "True liquid-ink ribbons · 1-tap Draw/Scroll · Smart Arrows & Highlighter · Samsung Screen Recorder safe"
+            text = "True liquid-ink ribbons Â· 1-tap Draw/Scroll Â· Smart Arrows & Highlighter Â· Samsung Screen Recorder safe"
             textSize = 13.5f
             setTextColor(0xFF94A3B8.toInt())
             setPadding(0, (4 * dp).toInt(), 0, (22 * dp).toInt())
@@ -138,7 +138,7 @@ class MainActivity : Activity() {
         // Primary Launch Buttons
         root.addView(makeActionButton(
             title = "Launch Full-Screen Ink",
-            subtitle = "Liquid Pen · Fountain · Laser-Straight Highlighter · Arrow · 1-Tap Scroll",
+            subtitle = "Liquid Pen Â· Fountain Â· Laser-Straight Highlighter Â· Arrow Â· 1-Tap Scroll",
             bgHex = 0xFF0EA5E9.toInt(),
             strokeHex = 0xFF38BDF8.toInt(),
             titleColor = 0xFF020617.toInt(),
@@ -158,7 +158,7 @@ class MainActivity : Activity() {
 
         // Feature Highlights Footer
         root.addView(TextView(this).apply {
-            text = "PRO GESTURES\n• Tap DRAW / SCROLL pill -> Instant passthrough (S Pen writes while finger scrolls!)\n• Tap Color Dot -> Continuous Size & Opacity sliders (auto-hides when drawing)\n• Hold stroke end 0.4s -> Auto-snap Arrow, Axis-Locked Line, Circle, or Rect\n• Long-press Edge Orb -> Toggle Draw/Scroll without expanding dock"
+            text = "PRO GESTURES\nâ€¢ Tap DRAW / SCROLL pill -> Instant passthrough (S Pen writes while finger scrolls!)\nâ€¢ Tap Color Dot -> Continuous Size & Opacity sliders (auto-hides when drawing)\nâ€¢ Hold stroke end 0.4s -> Auto-snap Arrow, Axis-Locked Line, Circle, or Rect\nâ€¢ Long-press Edge Orb -> Toggle Draw/Scroll without expanding dock"
             textSize = 12.5f
             setLineSpacing(6f, 1.0f)
             setTextColor(0xFF64748B.toInt())
@@ -209,18 +209,18 @@ class MainActivity : Activity() {
         val a11yBound = bindState == InkAccessibilityService.BindState.BOUND
 
         statusBadge.text = when {
-            a11yBound && saw -> "●  All Pro Systems Active (Simultaneous S Pen + Finger Scroll + Composite Shot)"
-            a11yBound -> "●  Accessibility Pro Active (Trusted Overlay + Composite Shot Ready)"
+            a11yBound && saw -> "â—  All Pro Systems Active (Simultaneous S Pen + Finger Scroll + Composite Shot)"
+            a11yBound -> "â—  Accessibility Pro Active (Trusted Overlay + Composite Shot Ready)"
             bindState == InkAccessibilityService.BindState.ENABLED_NOT_BOUND ->
-                "●  Accessibility Enabled — Waiting for Android to bind (toggle off/on in Installed Apps if stuck)"
-            saw -> "●  Overlay Ready · Enable Accessibility (Installed Apps → InkGlass) for S Pen Split"
-            else -> "●  Tap Overlay Permission or Enable A11y Pro below to unlock screen writing"
+                "â—  Accessibility Enabled â€” Waiting for Android to bind (toggle off/on in Installed Apps if stuck)"
+            saw -> "â—  Overlay Ready Â· Enable Accessibility (Installed Apps â†’ InkGlass) for S Pen Split"
+            else -> "â—  Tap Overlay Permission or Enable A11y Pro below to unlock screen writing"
         }
 
-        stylePill(overlayPill, if (saw) "✓ Overlay Ready" else "Grant Overlay", saw)
+        stylePill(overlayPill, if (saw) "âœ“ Overlay Ready" else "Grant Overlay", saw)
         val a11yLabel = when (bindState) {
-            InkAccessibilityService.BindState.BOUND -> "✓ A11y Pro Active"
-            InkAccessibilityService.BindState.ENABLED_NOT_BOUND -> "⟳ A11y Rebinding…"
+            InkAccessibilityService.BindState.BOUND -> "âœ“ A11y Pro Active"
+            InkAccessibilityService.BindState.ENABLED_NOT_BOUND -> "âŸ³ A11y Rebindingâ€¦"
             InkAccessibilityService.BindState.DISABLED -> "Enable A11y Pro"
         }
         stylePill(a11yPill, a11yLabel, a11yBound)

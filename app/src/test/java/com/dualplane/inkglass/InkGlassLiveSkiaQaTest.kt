@@ -297,4 +297,60 @@ class InkGlassLiveSkiaQaTest {
         assertEquals(1, badge.number)
         assertTrue(badge.hasLeader)
     }
+
+    @Test
+    fun v5MultiPageNotebookAndEyeHideWork() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().start().resume().get()
+        val host = DualWindowOverlayHost(
+            context = activity,
+            windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            stylusSplitCapable = false,
+            onCompositeScreenshotRequest = null,
+            onPassthroughModeChanged = null,
+            onCloseRequested = {}
+        )
+        host.attach(startInGlassPad = false)
+        layoutOverlay(host, 720, 1280)
+        assertTrue(
+            "v5 2-row dock width (${host.toolbarView.measuredWidth}px) must fit inside 720px portrait phone",
+            host.toolbarView.measuredWidth <= 716
+        )
+
+        // Draw on Page 1
+        host.canvasView.loadSheetStrokes(
+            listOf(
+                com.dualplane.inkglass.ink.InkStroke(
+                    brush = BrushType.PEN,
+                    color = 0xFF38BDF8.toInt(),
+                    baseWidth = 6f,
+                    points = listOf(com.dualplane.inkglass.ink.StrokePoint(100f, 200f, 0.8f, 0L))
+                )
+            )
+        )
+        assertEquals(1, host.getPageCount())
+        assertEquals(0, host.currentPageIndex)
+
+        // Add Page 2: Page 1 stays saved in background, Page 2 starts clean
+        host.addNewPage()
+        assertEquals(2, host.getPageCount())
+        assertEquals(1, host.currentPageIndex)
+        assertEquals(0, host.canvasView.getStrokesSnapshot().size)
+
+        // Flip back to Page 1: Page 1 stroke is still there
+        host.prevPage()
+        assertEquals(0, host.currentPageIndex)
+        assertEquals(1, host.canvasView.getStrokesSnapshot().size)
+
+        // Hide writing via Eye -> inkHidden=true + auto-passthrough enabled
+        host.setInkHidden(true)
+        assertTrue(host.canvasView.inkHidden)
+        assertTrue(host.isPassthrough)
+
+        // Show writing again -> restored
+        host.setInkHidden(false)
+        assertFalse(host.canvasView.inkHidden)
+        assertFalse(host.isPassthrough)
+
+        host.detach()
+    }
 }

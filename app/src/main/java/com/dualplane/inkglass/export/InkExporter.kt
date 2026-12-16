@@ -1,4 +1,4 @@
-package com.dualplane.inkglass.export
+﻿package com.dualplane.inkglass.export
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -91,6 +91,7 @@ object InkExporter {
                 val c = Canvas(bmp)
                 c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                 canvasView.renderStrokesToCanvas(c, snapshot)
+                if (snapshot.isEmpty()) error("Page is blank — write something first")
                 val fileName = "InkGlass_Transparent_${timestamp()}.png"
                 val uri = saveBitmapToGallery(appCtx, bmp, fileName)
                 val copied = if (copyToClipboard) runCatching { copyBitmapToClipboard(appCtx, bmp, fileName); true }.getOrDefault(false) else false
@@ -99,7 +100,7 @@ object InkExporter {
                 ExportResult(
                     ok = true,
                     title = "Saved Transparent PNG",
-                    subtitle = "${w}x${h}${if (copied) " ? Copied" else ""} ? Pictures/InkGlass",
+                    subtitle = "${w}x${h}${if (copied) " \u2022 Copied" else ""} \u2022 Pictures/InkGlass",
                     contentUri = uri,
                     mimeType = "image/png",
                     thumbnail = thumb,
@@ -161,7 +162,7 @@ object InkExporter {
                 ExportResult(
                     ok = true,
                     title = if (bgCopy != null) "Saved Cropped Shot" else "Saved Ink Cutout",
-                    subtitle = "${cw}x${ch}${if (copied) " ? Copied" else ""} ? Pictures/InkGlass",
+                    subtitle = "${cw}x${ch}${if (copied) " \u2022 Copied" else ""} \u2022 Pictures/InkGlass",
                     contentUri = uri,
                     mimeType = "image/png",
                     thumbnail = thumb,
@@ -200,7 +201,7 @@ object InkExporter {
                 ExportResult(
                     ok = true,
                     title = "Saved Composite Shot",
-                    subtitle = "${w}x${h}${if (copied) " ? Copied" else ""} ? Pictures/InkGlass",
+                    subtitle = "${w}x${h}${if (copied) " \u2022 Copied" else ""} \u2022 Pictures/InkGlass",
                     contentUri = uri,
                     mimeType = "image/png",
                     thumbnail = thumb,
@@ -480,6 +481,58 @@ object InkExporter {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(clip)
             }
+        }
+    }
+
+    fun exportAllPagesPdfAsync(
+        context: Context,
+        canvasView: InkCanvasView,
+        pages: List<List<InkStroke>>,
+        onComplete: ((ExportResult) -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        val w = canvasView.width.coerceAtLeast(720)
+        val h = canvasView.height.coerceAtLeast(1280)
+        val nonEmptyPages = pages.filter { it.isNotEmpty() }
+
+        ioExecutor.execute {
+            val result = runCatching {
+                if (nonEmptyPages.isEmpty()) error("All pages are blank — write something first")
+                val doc = PdfDocument()
+                try {
+                    nonEmptyPages.forEachIndexed { idx, strokes ->
+                        val pageInfo = PdfDocument.PageInfo.Builder(w, h, idx + 1).create()
+                        val page = doc.startPage(pageInfo)
+                        page.canvas.drawColor(Color.parseColor("#0B1120"))
+                        canvasView.renderStrokesToCanvas(page.canvas, strokes)
+                        doc.finishPage(page)
+                    }
+                    val fileName = "InkGlass_Notebook_${nonEmptyPages.size}p_${timestamp()}.pdf"
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/InkGlass")
+                    }
+                    val uri = appCtx.contentResolver.insert(MediaStore.Files.getContentUri("external"), values)
+                        ?: error("Could not create PDF in Documents/InkGlass")
+                    appCtx.contentResolver.openOutputStream(uri)?.use { out -> doc.writeTo(out) }
+                        ?: error("Could not open PDF stream")
+                    ExportResult(
+                        ok = true,
+                        title = "Saved ${nonEmptyPages.size}-Page PDF",
+                        subtitle = "${nonEmptyPages.size} pages \u2022 Documents/InkGlass",
+                        contentUri = uri,
+                        mimeType = "application/pdf",
+                        width = w,
+                        height = h
+                    )
+                } finally {
+                    doc.close()
+                }
+            }.getOrElse { err ->
+                ExportResult(false, "PDF export failed", err.message ?: "Unknown error", errorMessage = err.message)
+            }
+            mainHandler.post { onComplete?.invoke(result) }
         }
     }
 }
