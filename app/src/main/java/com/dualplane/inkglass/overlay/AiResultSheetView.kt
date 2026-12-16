@@ -312,9 +312,7 @@ class AiResultSheetView(
             selectMode(modes.first())
         } else {
             statusLabel.text = "Key Needed"
-            resultView.text = "Set your free Gemini AI Studio key (or Cloudflare Worker URL) in InkGlass -> Tap 'Setup' below.
-
-Once configured, Ink-Native AI Studio unlocks Red-Pen Grading, Socratic Hints, LaTeX/Markdown export, Flashcards, Clean Diagrams, Deep Solve, and Multi-Turn Follow-Ups directly over any app."
+            resultView.text = "Set your free Gemini AI Studio key (or Cloudflare Worker URL) in InkGlass -> Tap Setup below.\n\nOnce configured, Ink-Native AI Studio unlocks Red-Pen Grading, Socratic Hints, LaTeX/Markdown export, Flashcards, Clean Diagrams, Deep Solve, and Multi-Turn Follow-Ups directly over any app."
         }
     }
 
@@ -343,13 +341,7 @@ Once configured, Ink-Native AI Studio unlocks Red-Pen Grading, Socratic Hints, L
         followUpInput.setText("")
         val contextSnippet = latestText.take(1600)
         val combinedPrompt = if (contextSnippet.isNotBlank()) {
-            "Context from previous analysis of this same annotated screen:
-"""
-$contextSnippet
-"""
-
-User follow-up question: $q
-Answer directly, concisely, and accurately referencing both the image and prior analysis."
+            "Context from previous analysis of this same annotated screen:\n---\n$contextSnippet\n---\n\nUser follow-up question: $q\nAnswer directly, concisely, and accurately referencing both the image and prior analysis."
         } else {
             "User question about this annotated screen & handwritten ink: $q"
         }
@@ -407,7 +399,7 @@ Answer directly, concisely, and accurately referencing both the image and prior 
             }
             else -> return
         }
-        val clean = chunk.replace(Regex("[*#`\\$]"), "").trim()
+        val clean = chunk.replace(Regex("[*#`]"), "").replace("$", "").trim()
         if (clean.isNotBlank()) {
             val mode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             runCatching { tts?.speak(clean, mode, null, "ink_${spokenOffset}") }
