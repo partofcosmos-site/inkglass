@@ -386,8 +386,7 @@ class AiResultSheetView(
     private fun speakNewSentences(full: String, flushFirst: Boolean, flushTail: Boolean = false) {
         if (!ttsReady) return
         val remaining = if (spokenOffset < full.length) full.substring(spokenOffset) else return
-        val boundary = maxOf(remaining.lastIndexOf(". "), remaining.lastIndexOf("? "), remaining.lastIndexOf("! "), remaining.lastIndexOf('
-'))
+        val boundary = maxOf(remaining.lastIndexOf(". "), remaining.lastIndexOf("? "), remaining.lastIndexOf("! "), remaining.lastIndexOf('\n'))
         val chunk = when {
             boundary >= 0 -> {
                 spokenOffset += boundary + 1
