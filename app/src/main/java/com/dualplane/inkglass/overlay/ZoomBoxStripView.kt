@@ -15,7 +15,6 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.dualplane.inkglass.ink.BrushType
@@ -26,11 +25,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * InkGlass v6.0.0 — Mobile STEM Auto-Advancing Zoom-Box Magnifier Strip.
+ * InkGlass v6.5.0 - Precision STEM Auto-Advancing Zoom-Box Magnifier Strip.
  *
- * Maps a magnified writing strip (3.0x) to a compact target box on the main canvas so
- * finger-writing dense math/physics equations on a 6.7" phone looks crisp and effortless.
- * Auto-advances smoothly when a stroke ends past 72% width, preserving 25% left anchor.
+ * Fixes thick-stroke bloat by scaling committed width by (1 / zoomFactor) and keeping
+ * live writing width in 1:1 visual parity with the magnified canvas. Includes 2x/3x/4x
+ * zoom cycling, Fine nib mode (0.65x), S Pen palm rejection, and crisp UTF-8 controls.
  */
 class ZoomBoxStripView(
     context: Context,
@@ -41,36 +40,75 @@ class ZoomBoxStripView(
 
     private val dp = context.resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
-    private val zoomFactor = 3.0f
+    private val zoomLevels = floatArrayOf(2.0f, 3.0f, 4.0f)
+    private var zoomIdx = 1 // default 3.0x
+    private var zoomFactor: Float = zoomLevels[zoomIdx]
+    private var fineNibMode: Boolean = true // crisp fine nib by default for dense STEM writing
 
     val targetRect = RectF(48f, 220f, 360f, 340f)
     private var leftMarginX = 48f
+    private var lastCanvasW = 0
+    private var lastCanvasH = 0
     private var autoAdvanceRunnable: Runnable? = null
 
+    private val zoomCycleBtn: TextView
+    private val fineBtn: TextView
     private val writeSurface: MagnifierWriteSurface
 
     init {
         orientation = VERTICAL
         background = GradientDrawable().apply {
-            setColor(0xF20B1220.toInt())
+            setColor(0xF50B1220.toInt())
             cornerRadii = floatArrayOf(18 * dp, 18 * dp, 18 * dp, 18 * dp, 0f, 0f, 0f, 0f)
             setStroke((1.2f * dp).toInt(), 0x8838BDF8.toInt())
         }
         elevation = 16 * dp
 
-        // Header controls row
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding((12 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt())
+            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
         }
 
-        header.addView(TextView(context).apply {
-            text = "STEM ZOOM 3×"
+        zoomCycleBtn = TextView(context).apply {
+            text = "ZOOM 3\u00D7"
             textSize = 11f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(0xFF38BDF8.toInt())
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            background = GradientDrawable().apply {
+                setColor(0x2238BDF8)
+                cornerRadius = 8 * dp
+                setStroke((1 * dp).toInt(), 0x6638BDF8)
+            }
+            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                cycleZoomLevel()
+            }
+        }
+        header.addView(zoomCycleBtn)
+
+        fineBtn = TextView(context).apply {
+            text = "Fine"
+            textSize = 11f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = (5 * dp).toInt()
+            }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                fineNibMode = !fineNibMode
+                refreshFineBtnStyle()
+                writeSurface.invalidate()
+            }
+        }
+        refreshFineBtnStyle()
+        header.addView(fineBtn)
+
+        // Spacer pushes nav + close controls to the right cleanly
+        header.addView(View(context).apply {
+            layoutParams = LayoutParams(0, 1, 1f)
         })
 
         fun addControlBtn(label: String, bg: Int = 0x24FFFFFF, textColor: Int = Color.WHITE, onClick: () -> Unit) {
@@ -80,13 +118,14 @@ class ZoomBoxStripView(
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(textColor)
                 gravity = Gravity.CENTER
+                minWidth = (28 * dp).toInt()
                 background = GradientDrawable().apply {
                     setColor(bg)
                     cornerRadius = 8 * dp
                 }
-                setPadding((9 * dp).toInt(), (4 * dp).toInt(), (9 * dp).toInt(), (4 * dp).toInt())
+                setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
                 layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = (5 * dp).toInt()
+                    marginStart = (4 * dp).toInt()
                 }
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -95,12 +134,12 @@ class ZoomBoxStripView(
             })
         }
 
-        addControlBtn("←") { shiftTarget(-targetRect.width() * 0.55f, 0f) }
-        addControlBtn("→") { shiftTarget(targetRect.width() * 0.55f, 0f) }
-        addControlBtn("↑") { shiftTarget(0f, -targetRect.height() * 0.8f) }
-        addControlBtn("↓") { shiftTarget(0f, targetRect.height() * 0.8f) }
-        addControlBtn("↵ Line", bg = 0x3338BDF8, textColor = 0xFF7DD3FC.toInt()) { carriageReturn() }
-        addControlBtn("✕", bg = 0x33FB7185, textColor = 0xFFFDA4AF.toInt()) {
+        addControlBtn("\u2190") { shiftTarget(-targetRect.width() * 0.55f, 0f) }
+        addControlBtn("\u2192") { shiftTarget(targetRect.width() * 0.55f, 0f) }
+        addControlBtn("\u2191") { shiftTarget(0f, -targetRect.height() * 0.8f) }
+        addControlBtn("\u2193") { shiftTarget(0f, targetRect.height() * 0.8f) }
+        addControlBtn("\u21B5 Line", bg = 0x3338BDF8, textColor = 0xFF7DD3FC.toInt()) { carriageReturn() }
+        addControlBtn("\u2715", bg = 0x44FB7185, textColor = 0xFFFDA4AF.toInt()) {
             cancelPendingAdvance()
             onTargetChanged(null)
             onClose()
@@ -109,68 +148,86 @@ class ZoomBoxStripView(
         addView(header)
 
         writeSurface = MagnifierWriteSurface(context)
-        addView(writeSurface, LayoutParams(LayoutParams.MATCH_PARENT, (144 * dp).toInt()))
+        addView(writeSurface, LayoutParams(LayoutParams.MATCH_PARENT, (148 * dp).toInt()))
+    }
+
+    private fun refreshFineBtnStyle() {
+        fineBtn.text = if (fineNibMode) "Fine ON" else "Std"
+        fineBtn.setTextColor(if (fineNibMode) 0xFF0B1220.toInt() else 0xFFCBD5E1.toInt())
+        fineBtn.background = GradientDrawable().apply {
+            setColor(if (fineNibMode) 0xFF34D399.toInt() else 0x24FFFFFF)
+            cornerRadius = 8 * dp
+        }
+    }
+
+    private fun cycleZoomLevel() {
+        zoomIdx = (zoomIdx + 1) % zoomLevels.size
+        zoomFactor = zoomLevels[zoomIdx]
+        zoomCycleBtn.text = "ZOOM ${zoomFactor.toInt()}\u00D7"
+        if (lastCanvasW > 0 && lastCanvasH > 0) {
+            val cx = targetRect.centerX()
+            val cy = targetRect.centerY()
+            val stripW = (lastCanvasW * 0.92f).coerceAtLeast(300f)
+            val boxW = (stripW / zoomFactor).coerceIn(130f, lastCanvasW * 0.65f)
+            val boxH = ((148 * dp) / zoomFactor).coerceIn(38f, lastCanvasH * 0.25f)
+            val left = (cx - boxW / 2f).coerceIn(12f, max(12f, lastCanvasW - boxW - 12f))
+            val top = (cy - boxH / 2f).coerceIn(60f, max(60f, lastCanvasH - boxH - (210 * dp)))
+            targetRect.set(left, top, left + boxW, top + boxH)
+            notifyTarget()
+        }
     }
 
     fun initializeForCanvas(canvasW: Int, canvasH: Int) {
         if (canvasW <= 0 || canvasH <= 0) return
+        lastCanvasW = canvasW
+        lastCanvasH = canvasH
         val stripW = (canvasW * 0.92f).coerceAtLeast(300f)
-        val boxW = (stripW / zoomFactor).coerceIn(180f, canvasW * 0.55f)
-        val boxH = ((144 * dp) / zoomFactor).coerceIn(48f, canvasH * 0.22f)
+        val boxW = (stripW / zoomFactor).coerceIn(150f, canvasW * 0.55f)
+        val boxH = ((148 * dp) / zoomFactor).coerceIn(42f, canvasH * 0.22f)
         leftMarginX = (canvasW * 0.06f).coerceAtLeast(16f)
-        val startY = (canvasH * 0.24f).coerceAtLeast(96f)
+        val startY = (canvasH * 0.28f).coerceAtLeast(120f)
         targetRect.set(leftMarginX, startY, leftMarginX + boxW, startY + boxH)
         notifyTarget()
     }
 
-    fun moveTargetTo(centerX: Float, centerY: Float) {
-        val w = targetRect.width()
-        val h = targetRect.height()
-        val cw = max(canvasView.width.toFloat(), w + 16f)
-        val ch = max(canvasView.height.toFloat(), h + 16f)
-        val left = (centerX - w / 2f).coerceIn(8f, cw - w - 8f)
-        val top = (centerY - h / 2f).coerceIn(24f, ch - h - 180 * dp)
-        targetRect.set(left, top, left + w, top + h)
-        leftMarginX = left
-        notifyTarget()
+    private fun notifyTarget() {
+        onTargetChanged(RectF(targetRect))
+        writeSurface.invalidate()
+        canvasView.invalidate()
     }
 
-    fun shiftTarget(dx: Float, dy: Float) {
+    private fun shiftTarget(dx: Float, dy: Float) {
         cancelPendingAdvance()
-        val w = targetRect.width()
-        val h = targetRect.height()
-        val cw = max(canvasView.width.toFloat(), w + 16f)
-        val ch = max(canvasView.height.toFloat(), h + 16f)
-        val newLeft = (targetRect.left + dx).coerceIn(8f, max(8f, cw - w - 8f))
-        val newTop = (targetRect.top + dy).coerceIn(24f, max(24f, ch - h - 180 * dp))
-        targetRect.set(newLeft, newTop, newLeft + w, newTop + h)
+        val cw = canvasView.width.toFloat().coerceAtLeast(targetRect.width() + 20f)
+        val ch = canvasView.height.toFloat().coerceAtLeast(targetRect.height() + 240f)
+        val newLeft = (targetRect.left + dx).coerceIn(12f, max(12f, cw - targetRect.width() - 12f))
+        val newTop = (targetRect.top + dy).coerceIn(60f, max(60f, ch - targetRect.height() - (210 * dp)))
+        targetRect.offsetTo(newLeft, newTop)
         notifyTarget()
     }
 
-    fun carriageReturn() {
+    private fun carriageReturn() {
         cancelPendingAdvance()
-        val w = targetRect.width()
-        val h = targetRect.height()
-        val ch = max(canvasView.height.toFloat(), h + 16f)
-        val nextTop = (targetRect.top + h * 1.12f).coerceAtMost(max(24f, ch - h - 180 * dp))
-        targetRect.set(leftMarginX, nextTop, leftMarginX + w, nextTop + h)
+        val cw = canvasView.width.toFloat().coerceAtLeast(targetRect.width() + 20f)
+        val ch = canvasView.height.toFloat().coerceAtLeast(targetRect.height() + 240f)
+        val nextLeft = leftMarginX.coerceIn(12f, max(12f, cw - targetRect.width() - 12f))
+        val nextTop = (targetRect.top + targetRect.height() * 0.92f)
+            .coerceIn(60f, max(60f, ch - targetRect.height() - (210 * dp)))
+        targetRect.offsetTo(nextLeft, nextTop)
         notifyTarget()
-    }
-
-    fun autoAdvance() {
-        val w = targetRect.width()
-        val cw = max(canvasView.width.toFloat(), w + 16f)
-        val step = w * 0.55f
-        if (targetRect.right + step <= cw - 8f) {
-            shiftTarget(step, 0f)
-        } else {
-            carriageReturn()
-        }
     }
 
     private fun scheduleAutoAdvance() {
         cancelPendingAdvance()
-        val r = Runnable { autoAdvance() }
+        val r = Runnable {
+            val cw = canvasView.width.toFloat().coerceAtLeast(targetRect.width() + 20f)
+            val advanceDx = targetRect.width() * 0.65f
+            if (targetRect.right + advanceDx * 0.5f >= cw - 16f) {
+                carriageReturn()
+            } else {
+                shiftTarget(advanceDx, 0f)
+            }
+        }
         autoAdvanceRunnable = r
         handler.postDelayed(r, 420L)
     }
@@ -180,33 +237,40 @@ class ZoomBoxStripView(
         autoAdvanceRunnable = null
     }
 
-    private fun notifyTarget() {
-        onTargetChanged(RectF(targetRect))
-        writeSurface.invalidate()
+    override fun onDetachedFromWindow() {
+        cancelPendingAdvance()
+        super.onDetachedFromWindow()
     }
 
     private inner class MagnifierWriteSurface(context: Context) : View(context) {
         private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x2294A3B8
+            color = 0x33FFFFFF
             strokeWidth = 1f * dp
-            pathEffect = DashPathEffect(floatArrayOf(6 * dp, 6 * dp), 0f)
+            style = Paint.Style.STROKE
         }
         private val advanceZonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x1638BDF8
+            color = 0x1A38BDF8
             style = Paint.Style.FILL
         }
-        private val anchorZonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x12FFFFFF
-            style = Paint.Style.FILL
+        private val advanceLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x8838BDF8.toInt()
+            strokeWidth = 1.2f * dp
+            style = Paint.Style.STROKE
+            pathEffect = DashPathEffect(floatArrayOf(6 * dp, 5 * dp), 0f)
         }
         private val livePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
-        private val livePath = Path()
-        private val activePts = ArrayList<StrokePoint>(128)
-        private var maxLocalX = 0f
+
+        private val activePoints = mutableListOf<StrokePoint>()
+        private val activePath = Path()
+        private var activeMaxLocalX = 0f
+        private var trackingPointerId = -1
+        private var lastStylusSeenMs = 0L
+
+        private fun currentNibScale(): Float = if (fineNibMode) 0.65f else 1.0f
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -214,91 +278,124 @@ class ZoomBoxStripView(
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
 
-            // Subtle anchor zone (left 25%) and auto-advance trigger zone (right 28%)
-            canvas.drawRect(0f, 0f, w * 0.25f, h, anchorZonePaint)
-            canvas.drawRect(w * 0.72f, 0f, w, h, advanceZonePaint)
+            canvas.drawColor(0xFF0F172A.toInt())
 
-            // Math baseline guides
-            canvas.drawLine(0f, h * 0.35f, w, h * 0.35f, guidePaint)
-            canvas.drawLine(0f, h * 0.72f, w, h * 0.72f, guidePaint)
+            // Ruled baseline guides
+            canvas.drawLine(0f, h * 0.28f, w, h * 0.28f, guidePaint)
+            canvas.drawLine(0f, h * 0.74f, w, h * 0.74f, guidePaint)
 
-            // Render existing canvas strokes inside targetRect at magnified scale
-            val sx = w / targetRect.width().coerceAtLeast(1f)
-            val sy = h / targetRect.height().coerceAtLeast(1f)
-            canvas.save()
-            canvas.scale(sx, sy)
-            canvas.translate(-targetRect.left, -targetRect.top)
-            canvasView.renderStrokesToCanvas(canvas, canvasView.getStrokesSnapshot())
-            canvas.restore()
+            // Right auto-advance trigger zone (72% -> 100%)
+            val advX = w * 0.72f
+            canvas.drawRect(advX, 0f, w, h, advanceZonePaint)
+            canvas.drawLine(advX, 0f, advX, h, advanceLinePaint)
 
-            // Render active in-progress stroke
-            if (activePts.isNotEmpty()) {
+            // Render existing canvas strokes clipped & magnified into the strip
+            if (targetRect.width() > 1f && targetRect.height() > 1f) {
+                canvas.save()
+                val sx = w / targetRect.width()
+                val sy = h / targetRect.height()
+                canvas.scale(sx, sy)
+                canvas.translate(-targetRect.left, -targetRect.top)
+                canvasView.renderStrokesToCanvas(canvas, canvasView.getStrokesSnapshot())
+                canvas.restore()
+            }
+
+            // Render live stroke in exact 1:1 visual parity with magnified committed width
+            if (activePoints.isNotEmpty()) {
                 livePaint.color = canvasView.activeColor
+                val nib = currentNibScale()
+                livePaint.strokeWidth = (canvasView.baseStrokeWidth * nib).coerceIn(1.5f, 11f)
                 livePaint.alpha = (canvasView.activeOpacity * 255f).toInt().coerceIn(40, 255)
-                livePaint.strokeWidth = (canvasView.baseStrokeWidth * 1.6f).coerceAtLeast(3.5f)
-                canvas.drawPath(livePath, livePaint)
+                canvas.drawPath(activePath, livePaint)
             }
         }
 
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            val w = width.toFloat().coerceAtLeast(1f)
-            val h = height.toFloat().coerceAtLeast(1f)
-            val sx = targetRect.width() / w
-            val sy = targetRect.height() / h
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (width <= 0 || height <= 0) return false
+            val action = ev.actionMasked
+            val toolType = ev.getToolType(ev.actionIndex)
 
-            fun toCanvasPoint(lx: Float, ly: Float, pressure: Float, timeMs: Long): StrokePoint {
-                val cx = targetRect.left + lx * sx
-                val cy = targetRect.top + ly * sy
-                return StrokePoint(cx, cy, pressure.coerceIn(0.25f, 1.0f), timeMs * 1_000_000L)
+            if (toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                lastStylusSeenMs = System.currentTimeMillis()
+            } else if (toolType == MotionEvent.TOOL_TYPE_FINGER && (System.currentTimeMillis() - lastStylusSeenMs) < 3000L) {
+                // Automatic S Pen palm rejection inside Zoom-Box
+                return true
             }
 
-            when (event.actionMasked) {
+            when (action) {
                 MotionEvent.ACTION_DOWN -> {
                     cancelPendingAdvance()
-                    activePts.clear()
-                    livePath.reset()
-                    maxLocalX = event.x
-                    livePath.moveTo(event.x, event.y)
-                    activePts.add(toCanvasPoint(event.x, event.y, event.pressure, event.eventTime))
+                    trackingPointerId = ev.getPointerId(0)
+                    activePoints.clear()
+                    activePath.reset()
+                    activeMaxLocalX = ev.x
+                    val p = toCanvasPoint(ev.x, ev.y, ev.pressure, ev.eventTime)
+                    activePoints.add(p)
+                    activePath.moveTo(ev.x, ev.y)
                     invalidate()
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    for (i in 0 until event.historySize) {
-                        val hx = event.getHistoricalX(i)
-                        val hy = event.getHistoricalY(i)
-                        maxLocalX = max(maxLocalX, hx)
-                        livePath.lineTo(hx, hy)
-                        activePts.add(toCanvasPoint(hx, hy, event.getHistoricalPressure(i), event.getHistoricalEventTime(i)))
+                    val ptrIdx = ev.findPointerIndex(trackingPointerId)
+                    if (ptrIdx < 0) return true
+                    val hist = ev.historySize
+                    for (hIdx in 0 until hist) {
+                        val hx = ev.getHistoricalX(ptrIdx, hIdx)
+                        val hy = ev.getHistoricalY(ptrIdx, hIdx)
+                        val hp = ev.getHistoricalPressure(ptrIdx, hIdx)
+                        val ht = ev.getHistoricalEventTime(hIdx)
+                        activeMaxLocalX = max(activeMaxLocalX, hx)
+                        activePoints.add(toCanvasPoint(hx, hy, hp, ht))
+                        activePath.lineTo(hx, hy)
                     }
-                    maxLocalX = max(maxLocalX, event.x)
-                    livePath.lineTo(event.x, event.y)
-                    activePts.add(toCanvasPoint(event.x, event.y, event.pressure, event.eventTime))
+                    val cx = ev.getX(ptrIdx)
+                    val cy = ev.getY(ptrIdx)
+                    activeMaxLocalX = max(activeMaxLocalX, cx)
+                    activePoints.add(toCanvasPoint(cx, cy, ev.getPressure(ptrIdx), ev.eventTime))
+                    activePath.lineTo(cx, cy)
                     invalidate()
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val canceled = event.actionMasked == MotionEvent.ACTION_CANCEL
-                    if (!canceled && activePts.isNotEmpty()) {
+                    trackingPointerId = -1
+                    val canceled = (action == MotionEvent.ACTION_CANCEL)
+                    if (!canceled && activePoints.isNotEmpty()) {
+                        val brush = if (canvasView.activeBrush == BrushType.FOUNTAIN) BrushType.FOUNTAIN else BrushType.PEN
+                        val nib = currentNibScale()
+                        // CRITICAL FIX: Divide by zoomFactor so magnified rendering is 1:1 and main-canvas writing is razor-sharp!
+                        val committedWidth = (canvasView.baseStrokeWidth / zoomFactor * nib).coerceIn(0.85f, 5.2f)
                         val stroke = InkStroke(
-                            brush = if (canvasView.activeBrush == BrushType.FOUNTAIN) BrushType.FOUNTAIN else BrushType.PEN,
+                            brush = brush,
                             color = canvasView.activeColor,
-                            baseWidth = (canvasView.baseStrokeWidth * 0.62f).coerceAtLeast(2.2f),
+                            baseWidth = committedWidth,
                             opacity = canvasView.activeOpacity,
-                            points = activePts.toList()
+                            points = activePoints.toList()
                         )
                         canvasView.commitExternalStroke(stroke)
-                        if (maxLocalX >= w * 0.72f) {
+                        val shouldAdvance = activeMaxLocalX >= width * 0.72f
+                        activePoints.clear()
+                        activePath.reset()
+                        invalidate()
+                        if (shouldAdvance) {
                             scheduleAutoAdvance()
                         }
+                    } else {
+                        activePoints.clear()
+                        activePath.reset()
+                        invalidate()
                     }
-                    activePts.clear()
-                    livePath.reset()
-                    invalidate()
                     return true
                 }
             }
-            return super.onTouchEvent(event)
+            return super.onTouchEvent(ev)
+        }
+
+        private fun toCanvasPoint(lx: Float, ly: Float, pressure: Float, timeMs: Long): StrokePoint {
+            val nx = min(1f, max(0f, lx / width.toFloat()))
+            val ny = min(1f, max(0f, ly / height.toFloat()))
+            val cx = targetRect.left + nx * targetRect.width()
+            val cy = targetRect.top + ny * targetRect.height()
+            return StrokePoint(cx, cy, pressure.coerceIn(0.25f, 1.0f), timeMs * 1_000_000L)
         }
     }
 }

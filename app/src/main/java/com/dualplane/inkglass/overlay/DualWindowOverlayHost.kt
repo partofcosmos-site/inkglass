@@ -1550,7 +1550,15 @@ class DualWindowOverlayHost(
     }
 
     fun launchCircleToSolveAi() {
-        hideAiSheet()
+        val existing = aiSheetView
+        if (existing != null) {
+            if (existing.getCurrentState() == AiResultSheetView.SheetState.MINIMIZED) {
+                existing.setState(AiResultSheetView.SheetState.FULL)
+            } else {
+                hideAiSheet()
+            }
+            return
+        }
         setPopoverVisible(false)
         val showSheet: (Bitmap) -> Unit = { bmp ->
             val b = wm.currentWindowMetrics.bounds
@@ -1565,7 +1573,7 @@ class DualWindowOverlayHost(
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 x = ((b.width() - fullW) / 2).coerceAtLeast(0)
-                y = (b.height() - (430 * dp).toInt()).coerceAtLeast((56 * dp).toInt())
+                y = (b.height() * 0.14f).toInt().coerceIn((42 * dp).toInt(), (b.height() - (340 * dp).toInt()).coerceAtLeast((42 * dp).toInt()))
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
             }
             var savedFullX = lp.x

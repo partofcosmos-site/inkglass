@@ -22,22 +22,24 @@ import kotlin.math.roundToInt
 /**
  * Stateless HTTP/2 + SSE Circle-to-Solve AI client (Zero WebSockets, Zero SDK bloat).
  *
- * Supports:
- * 1. Custom Cloudflare Worker failover proxy (e.g. Gemini -> @cf/google/gemma-4-26b-a4b-it)
- * 2. Direct Gemini Free-Tier REST cascade: gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-2.5-flash
+ * v6.5.0:
+ * - Instant cancellation via HttpURLConnection.disconnect() on cached thread pool
+ * - Thinking-part filtering + maxOutputTokens=2048 + empty-response failover
+ * - Multi-key round-robin across PersonalKeyVault + user key
+ * - Clean Unicode math formatting (zero mojibake)
  */
 object InkAiClient {
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
-
     private val keyCursor = AtomicInteger(0)
 
     private val GEMINI_CASCADE = listOf(
         "gemini-3-flash-preview",
         "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
-        "gemini-flash-latest"
+        "gemini-flash-latest",
+        "gemini-2.5-flash"
     )
 
     private fun redactSecrets(msg: String): String =
@@ -46,11 +48,21 @@ object InkAiClient {
     private const val SYSTEM_PROMPT =
         "You are InkGlass STEM AI. The user circled, highlighted, or handwrote on their Android screen. " +
         "Give a crisp, accurate, step-by-step solution or explanation. Use clean Unicode math symbols " +
-        "(√, π, ∫, ∑, ≤, ≥, ≠, ±, ×, ÷, ², ³, θ, Δ, →) so it reads cleanly in a compact overlay card. " +
-        "Lead directly with the final answer or core insight, then concise steps."
+        "(\u221A, \u03C0, \u222B, \u2211, \u2264, \u2265, \u2260, \u00D7, \u00F7, \u00B1, \u00B2, \u00B3, \u03B8, \u0394, \u2192) " +
+        "so it reads cleanly in a compact overlay card. Lead directly with the final answer or core insight, then concise steps."
 
-    data class StreamHandle(@Volatile var cancelled: Boolean = false) {
-        fun cancel() { cancelled = true }
+    class StreamHandle {
+        @Volatile var cancelled: Boolean = false
+        @Volatile internal var activeConn: HttpURLConnection? = null
+
+        fun cancel() {
+            cancelled = true
+            val conn = activeConn
+            activeConn = null
+            if (conn != null) {
+                executor.execute { runCatching { conn.disconnect() } }
+            }
+        }
     }
 
     fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1280, quality: Int = 82): String {
@@ -78,35 +90,35 @@ object InkAiClient {
         return raw
             .replace("$$", "")
             .replace("$", "")
-            .replace("\\times", "×")
-            .replace("\\cdot", "·")
-            .replace("\\div", "÷")
-            .replace("\\pm", "±")
-            .replace("\\le", "≤")
-            .replace("\\ge", "≥")
-            .replace("\\ne", "≠")
-            .replace("\\approx", "≈")
-            .replace("\\infty", "∞")
-            .replace("\\pi", "π")
-            .replace("\\theta", "θ")
-            .replace("\\alpha", "α")
-            .replace("\\beta", "β")
-            .replace("\\gamma", "γ")
-            .replace("\\delta", "δ")
-            .replace("\\Delta", "Δ")
-            .replace("\\lambda", "λ")
-            .replace("\\mu", "μ")
-            .replace("\\sigma", "σ")
-            .replace("\\omega", "ω")
-            .replace("\\Omega", "Ω")
-            .replace("\\int", "∫")
-            .replace("\\sum", "∑")
-            .replace("\\sqrt", "√")
-            .replace("\\rightarrow", "→")
-            .replace("\\to", "→")
-            .replace("\\Rightarrow", "⇒")
-            .replace("^2", "²")
-            .replace("^3", "³")
+            .replace("\\times", "\u00D7")
+            .replace("\\cdot", "\u00B7")
+            .replace("\\div", "\u00F7")
+            .replace("\\pm", "\u00B1")
+            .replace("\\le", "\u2264")
+            .replace("\\ge", "\u2265")
+            .replace("\\ne", "\u2260")
+            .replace("\\approx", "\u2248")
+            .replace("\\infty", "\u221E")
+            .replace("\\pi", "\u03C0")
+            .replace("\\theta", "\u03B8")
+            .replace("\\alpha", "\u03B1")
+            .replace("\\beta", "\u03B2")
+            .replace("\\gamma", "\u03B3")
+            .replace("\\delta", "\u03B4")
+            .replace("\\Delta", "\u0394")
+            .replace("\\lambda", "\u03BB")
+            .replace("\\mu", "\u03BC")
+            .replace("\\sigma", "\u03C3")
+            .replace("\\omega", "\u03C9")
+            .replace("\\Omega", "\u03A9")
+            .replace("\\int", "\u222B")
+            .replace("\\sum", "\u2211")
+            .replace("\\sqrt", "\u221A")
+            .replace("\\rightarrow", "\u2192")
+            .replace("\\to", "\u2192")
+            .replace("\\Rightarrow", "\u21D2")
+            .replace("^2", "\u00B2")
+            .replace("^3", "\u00B3")
             .replace("**", "")
     }
 
@@ -120,7 +132,7 @@ object InkAiClient {
     ): StreamHandle {
         val handle = StreamHandle()
         val workerUrl = InkSettings.getAiWorkerUrl(context).ifBlank { PersonalKeyVault.getPersonalWorkerUrl() }
-        val userKey = InkSettings.getAiGeminiKey(context)
+        val userKey = InkSettings.getAiGeminiKey(context).trim()
         val keyChain = buildList {
             if (userKey.isNotBlank()) add(userKey)
             for (k in PersonalKeyVault.getKeys()) {
@@ -130,7 +142,7 @@ object InkAiClient {
 
         if (workerUrl.isBlank() && keyChain.isEmpty()) {
             mainHandler.post {
-                onError("No AI key or Worker URL set yet. Open InkGlass Setup to paste a free Gemini API key or Cloudflare Worker URL.")
+                onError("No AI key or Worker URL configured. Open InkGlass Setup to add a Gemini API key or Worker URL.")
             }
             return handle
         }
@@ -161,13 +173,15 @@ object InkAiClient {
                             val slotIdx = (startIdx + attempt) % keyChain.size
                             val err = streamViaGeminiDirect(keyChain[slotIdx], model, b64Jpeg, userPrompt, handle, onDelta, onComplete)
                             if (err == null) return@execute
-                            lastErr = "$model (slot ${slotIdx + 1}/${keyChain.size}): ${redactSecrets(err)}"
-                            // If model itself is 404/not found, skip remaining keys and move to next model
+                            if (handle.cancelled) return@execute
+                            lastErr = "$model (key ${slotIdx + 1}/${keyChain.size}): ${redactSecrets(err)}"
                             if (err.startsWith("HTTP 404")) break
                         }
                     }
-                    mainHandler.post { onError(redactSecrets(lastErr)) }
-                } else {
+                    if (!handle.cancelled) {
+                        mainHandler.post { onError(redactSecrets(lastErr)) }
+                    }
+                } else if (!handle.cancelled) {
                     mainHandler.post { onError("Worker endpoint unreachable and no fallback Gemini key set.") }
                 }
             } catch (t: Throwable) {
@@ -188,11 +202,12 @@ object InkAiClient {
         onDelta: (String, String) -> Unit,
         onComplete: (String, String) -> Unit
     ): Boolean {
+        var conn: HttpURLConnection? = null
         return try {
-            val conn = (URL(workerUrl).openConnection() as HttpURLConnection).apply {
+            conn = (URL(workerUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12_000
-                readTimeout = 45_000
+                connectTimeout = 10_000
+                readTimeout = 30_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "text/event-stream")
@@ -200,6 +215,7 @@ object InkAiClient {
                     setRequestProperty("Authorization", "Bearer $bearerOrKey")
                 }
             }
+            handle.activeConn = conn
             val payload = JSONObject().apply {
                 put("prompt", prompt)
                 put("system", SYSTEM_PROMPT)
@@ -211,6 +227,7 @@ object InkAiClient {
             val code = conn.responseCode
             if (code !in 200..299) {
                 conn.disconnect()
+                handle.activeConn = null
                 return false
             }
 
@@ -229,7 +246,7 @@ object InkAiClient {
                         if (chunk.isNotEmpty()) {
                             full.append(chunk)
                             val snap = formatReadableMath(full.toString())
-                            mainHandler.post { onDelta(chunk, snap) }
+                            mainHandler.post { if (!handle.cancelled) onDelta(chunk, snap) }
                         }
                     }
                 } else {
@@ -239,12 +256,16 @@ object InkAiClient {
                 }
             }
             conn.disconnect()
+            handle.activeConn = null
             if (!handle.cancelled) {
                 val finalSnap = formatReadableMath(full.toString().trim())
-                mainHandler.post { onComplete(finalSnap, modelUsed) }
+                if (finalSnap.isEmpty()) return false
+                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, modelUsed) }
             }
             true
         } catch (_: Throwable) {
+            runCatching { conn?.disconnect() }
+            handle.activeConn = null
             false
         }
     }
@@ -258,15 +279,17 @@ object InkAiClient {
         onDelta: (String, String) -> Unit,
         onComplete: (String, String) -> Unit
     ): String? {
+        var conn: HttpURLConnection? = null
         return try {
             val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12_000
-                readTimeout = 45_000
+                connectTimeout = 10_000
+                readTimeout = 30_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
+            handle.activeConn = conn
 
             val body = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
@@ -284,7 +307,7 @@ object InkAiClient {
                 }))
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
-                    put("maxOutputTokens", 1024)
+                    put("maxOutputTokens", 2048)
                 })
             }
 
@@ -296,6 +319,7 @@ object InkAiClient {
                     conn.errorStream?.bufferedReader()?.readText()?.take(180)
                 }.getOrNull().orEmpty()
                 conn.disconnect()
+                handle.activeConn = null
                 return "HTTP $code ${errBody.replace('\n', ' ')}"
             }
 
@@ -311,37 +335,43 @@ object InkAiClient {
                     if (chunk.isNotEmpty()) {
                         full.append(chunk)
                         val snap = formatReadableMath(full.toString())
-                        mainHandler.post { onDelta(chunk, snap) }
+                        mainHandler.post { if (!handle.cancelled) onDelta(chunk, snap) }
                     }
                 }
             }
             conn.disconnect()
+            handle.activeConn = null
             if (!handle.cancelled) {
                 val finalSnap = formatReadableMath(full.toString().trim())
-                mainHandler.post { onComplete(finalSnap, model) }
+                if (finalSnap.isEmpty()) {
+                    return "Empty response from $model"
+                }
+                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, model) }
             }
             null
         } catch (t: Throwable) {
-            t.message ?: "Network error"
+            runCatching { conn?.disconnect() }
+            handle.activeConn = null
+            if (handle.cancelled) null else (t.message ?: "Network error")
         }
     }
 
     internal fun extractTextChunk(jsonStr: String): String {
         return try {
             val obj = JSONObject(jsonStr)
-            // Gemini format
             val candidates = obj.optJSONArray("candidates")
             if (candidates != null && candidates.length() > 0) {
                 val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
                 if (parts != null) {
                     val sb = StringBuilder()
                     for (i in 0 until parts.length()) {
-                        sb.append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+                        val part = parts.optJSONObject(i) ?: continue
+                        if (part.optBoolean("thought", false)) continue
+                        sb.append(part.optString("text", ""))
                     }
                     if (sb.isNotEmpty()) return sb.toString()
                 }
             }
-            // OpenAI / Cloudflare Workers AI format
             val choices = obj.optJSONArray("choices")
             if (choices != null && choices.length() > 0) {
                 val c0 = choices.optJSONObject(0)
@@ -350,7 +380,6 @@ object InkAiClient {
                 val msg = c0?.optJSONObject("message")?.optString("content", "").orEmpty()
                 if (msg.isNotEmpty()) return msg
             }
-            // Simple { "text": "..." } or { "response": "..." }
             obj.optString("text", "").ifEmpty { obj.optString("response", "") }
         } catch (_: Throwable) {
             ""
