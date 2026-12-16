@@ -5,26 +5,26 @@ import kotlin.math.abs
 
 /**
  * Speed-adaptive 1-Euro low-pass filter (Casiez et al., CHI 2012).
- * Tuned for high-DPI 90 Hz / 120 Hz Android screens (Tab S9 FE+ & Galaxy M56):
- * suppresses low-speed hand jitter while keeping high-speed flick latency near zero.
+ * v6.1.0 Samsung-Notes-grade tuning for 90 Hz EMR S Pen & 120 Hz AMOLED finger:
+ * high minCutoff + agile beta eliminates "sticky" honey-lag while suppressing sub-pixel tremor.
  */
 class OneEuroFilter(
-    private var minCutoff: Float = 2.0f,
-    private var beta: Float = 0.022f,
-    private val dCutoff: Float = 1.0f
+    private var minCutoff: Float = 5.5f,
+    private var beta: Float = 0.085f,
+    private val dCutoff: Float = 1.4f
 ) {
     private var xPrev: Float = 0f
     private var dxPrev: Float = 0f
     private var tPrevNs: Long = -1L
 
     fun configureForStylus() {
-        minCutoff = 2.5f
-        beta = 0.025f
+        minCutoff = 6.5f
+        beta = 0.095f
     }
 
     fun configureForFinger() {
-        minCutoff = 1.2f
-        beta = 0.020f
+        minCutoff = 3.8f
+        beta = 0.045f
     }
 
     fun reset() {

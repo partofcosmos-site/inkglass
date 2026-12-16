@@ -137,6 +137,8 @@ class DualWindowOverlayHost(
     private lateinit var appPinLabel: TextView
     private lateinit var primarySaveChip: IconChipView
     private lateinit var eraserChip: IconChipView
+    private lateinit var lassoChip: IconChipView
+    private lateinit var pasteChip: IconChipView
     private lateinit var colorChip: IconChipView
     private lateinit var undoChip: IconChipView
     private lateinit var redoChip: IconChipView
@@ -350,6 +352,16 @@ class DualWindowOverlayHost(
             undoChip.isToolEnabled = canUndo
             redoChip.isToolEnabled = canRedo
         }
+        canvasView.onClipboardChanged = { count ->
+            if (::pasteChip.isInitialized) {
+                pasteChip.isToolEnabled = count > 0
+                pasteChip.isToolActive = count > 0
+                pasteChip.invalidate()
+            }
+        }
+        canvasView.onSelectionFeedback = { title, subtitle ->
+            showStatusBanner(title, subtitle)
+        }
         undoChip.isToolEnabled = false
         redoChip.isToolEnabled = false
 
@@ -477,6 +489,12 @@ class DualWindowOverlayHost(
         redactChip.isToolActive = (b == BrushType.REDACT)
         calloutChip.isToolActive = (b == BrushType.CALLOUT)
         eraserChip.isToolActive = (b == BrushType.ERASER)
+        if (::lassoChip.isInitialized) lassoChip.isToolActive = (b == BrushType.LASSO)
+        if (::pasteChip.isInitialized) {
+            val hasClip = canvasView.hasClipboardStrokes()
+            pasteChip.isToolEnabled = hasClip
+            pasteChip.isToolActive = hasClip
+        }
         fadeChip.isToolActive = canvasView.vanishingInkEnabled
         appPinChip.isToolActive = appPinEnabled
         colorChip.tintColor = canvasView.activeColor
@@ -863,6 +881,25 @@ class DualWindowOverlayHost(
         }
         row1.addView(eraserChip)
 
+        lassoChip = IconChipView(uiContext, IconChipView.IconType.LASSO, 0xFFA78BFA.toInt(), 0xFFA78BFA.toInt(), chipDp = chipSizeDp).apply {
+            setOnClickListener { selectBrush(BrushType.LASSO) }
+        }
+        row1.addView(lassoChip)
+
+        pasteChip = IconChipView(uiContext, IconChipView.IconType.PASTE, 0xFF34D399.toInt(), 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
+            isToolEnabled = canvasView.hasClipboardStrokes()
+            setOnClickListener {
+                if (canvasView.inkHidden) setInkHidden(false)
+                if (isPassthrough && !stylusSplitCapable) setCanvasTouchable(true)
+                if (canvasView.pasteClipboardStrokes()) {
+                    syncToolStates()
+                } else {
+                    showStatusBanner("Clipboard empty", "Circle strokes with Lasso, then tap COPY")
+                }
+            }
+        }
+        row1.addView(pasteChip)
+
         colorChip = IconChipView(uiContext, IconChipView.IconType.COLOR_DOT, canvasView.activeColor, chipDp = chipSizeDp).apply {
             setOnClickListener { setPopoverVisible(!popoverOpen) }
         }
@@ -1154,6 +1191,7 @@ class DualWindowOverlayHost(
     }
 
     private fun selectBrush(brush: BrushType) {
+        if (brush != BrushType.LASSO) canvasView.clearSelection()
         canvasView.activeBrush = brush
         if (canvasView.inkHidden) setInkHidden(false)
         if (isPassthrough && !stylusSplitCapable) {

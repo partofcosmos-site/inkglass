@@ -13,6 +13,7 @@ enum class BrushType {
     SPOTLIGHT,
     REDACT,
     CALLOUT,
+    LASSO,
     ERASER
 }
 
@@ -48,6 +49,49 @@ sealed class SnappedGeometry {
         val targetY: Float = cy,
         val hasLeader: Boolean = false
     ) : SnappedGeometry()
+
+    fun translated(dx: Float, dy: Float): SnappedGeometry = when (this) {
+        is Line -> copy(x1 = x1 + dx, y1 = y1 + dy, x2 = x2 + dx, y2 = y2 + dy)
+        is Arrow -> copy(
+            x1 = x1 + dx, y1 = y1 + dy, x2 = x2 + dx, y2 = y2 + dy,
+            wing1X = wing1X + dx, wing1Y = wing1Y + dy, wing2X = wing2X + dx, wing2Y = wing2Y + dy
+        )
+        is Circle -> copy(cx = cx + dx, cy = cy + dy)
+        is Rectangle -> copy(left = left + dx, top = top + dy, right = right + dx, bottom = bottom + dy)
+        is SpotlightRect -> copy(left = left + dx, top = top + dy, right = right + dx, bottom = bottom + dy)
+        is RedactRect -> copy(left = left + dx, top = top + dy, right = right + dx, bottom = bottom + dy)
+        is CalloutBadge -> copy(cx = cx + dx, cy = cy + dy, targetX = targetX + dx, targetY = targetY + dy)
+    }
+
+    fun scaled(px: Float, py: Float, s: Float): SnappedGeometry = when (this) {
+        is Line -> copy(
+            x1 = px + (x1 - px) * s, y1 = py + (y1 - py) * s,
+            x2 = px + (x2 - px) * s, y2 = py + (y2 - py) * s
+        )
+        is Arrow -> copy(
+            x1 = px + (x1 - px) * s, y1 = py + (y1 - py) * s,
+            x2 = px + (x2 - px) * s, y2 = py + (y2 - py) * s,
+            wing1X = px + (wing1X - px) * s, wing1Y = py + (wing1Y - py) * s,
+            wing2X = px + (wing2X - px) * s, wing2Y = py + (wing2Y - py) * s
+        )
+        is Circle -> copy(cx = px + (cx - px) * s, cy = py + (cy - py) * s, radius = (radius * s).coerceAtLeast(4f))
+        is Rectangle -> copy(
+            left = px + (left - px) * s, top = py + (top - py) * s,
+            right = px + (right - px) * s, bottom = py + (bottom - py) * s
+        )
+        is SpotlightRect -> copy(
+            left = px + (left - px) * s, top = py + (top - py) * s,
+            right = px + (right - px) * s, bottom = py + (bottom - py) * s
+        )
+        is RedactRect -> copy(
+            left = px + (left - px) * s, top = py + (top - py) * s,
+            right = px + (right - px) * s, bottom = py + (bottom - py) * s
+        )
+        is CalloutBadge -> copy(
+            cx = px + (cx - px) * s, cy = py + (cy - py) * s,
+            targetX = px + (targetX - px) * s, targetY = py + (targetY - py) * s
+        )
+    }
 }
 
 data class InkStroke(
@@ -65,8 +109,47 @@ data class InkStroke(
 ) {
     fun estimatedBytes(): Int = 128 + points.size * 32
 
+    fun translated(dx: Float, dy: Float, freshId: Boolean = false): InkStroke {
+        val newPts = points.map { it.copy(x = it.x + dx, y = it.y + dy) }
+        val newSnapped = snapped?.translated(dx, dy)
+        val newRibbon = if (newSnapped == null && (brush == BrushType.PEN || brush == BrushType.FOUNTAIN)) {
+            LiquidInkBuilder.buildRibbonPath(newPts, baseWidth, brush == BrushType.FOUNTAIN, Path())
+        } else null
+        return copy(
+            id = if (freshId) nextId.incrementAndGet() else id,
+            points = newPts,
+            snapped = newSnapped,
+            bounds = computeBounds(newPts, newSnapped, baseWidth * 1.4f + 6f),
+            cachedRibbonPath = newRibbon
+        )
+    }
+
+    fun scaled(pivotX: Float, pivotY: Float, scale: Float, freshId: Boolean = false): InkStroke {
+        val s = scale.coerceIn(0.25f, 4.0f)
+        val newPts = points.map {
+            it.copy(
+                x = pivotX + (it.x - pivotX) * s,
+                y = pivotY + (it.y - pivotY) * s
+            )
+        }
+        val newSnapped = snapped?.scaled(pivotX, pivotY, s)
+        val newWidth = (baseWidth * s).coerceIn(1.5f, 72f)
+        val newRibbon = if (newSnapped == null && (brush == BrushType.PEN || brush == BrushType.FOUNTAIN)) {
+            LiquidInkBuilder.buildRibbonPath(newPts, newWidth, brush == BrushType.FOUNTAIN, Path())
+        } else null
+        return copy(
+            id = if (freshId) nextId.incrementAndGet() else id,
+            baseWidth = newWidth,
+            points = newPts,
+            snapped = newSnapped,
+            bounds = computeBounds(newPts, newSnapped, newWidth * 1.4f + 6f),
+            cachedRibbonPath = newRibbon
+        )
+    }
+
     companion object {
         private val nextId = AtomicLong(1L)
+        fun allocateId(): Long = nextId.incrementAndGet()
 
         fun computeBounds(points: List<StrokePoint>, snapped: SnappedGeometry?, pad: Float): RectF {
             var minX = Float.MAX_VALUE
@@ -129,8 +212,14 @@ sealed class UndoCommand {
     data class AddStroke(val stroke: InkStroke) : UndoCommand() {
         override fun estimatedBytes() = stroke.estimatedBytes()
     }
+    data class AddStrokes(val added: List<InkStroke>) : UndoCommand() {
+        override fun estimatedBytes() = added.sumOf { it.estimatedBytes() }
+    }
     data class RemoveStrokes(val removed: List<InkStroke>) : UndoCommand() {
         override fun estimatedBytes() = removed.sumOf { it.estimatedBytes() }
+    }
+    data class ReplaceStrokes(val before: List<InkStroke>, val after: List<InkStroke>) : UndoCommand() {
+        override fun estimatedBytes() = before.sumOf { it.estimatedBytes() } + after.sumOf { it.estimatedBytes() }
     }
     data class ClearAll(val previous: List<InkStroke>) : UndoCommand() {
         override fun estimatedBytes() = previous.sumOf { it.estimatedBytes() }

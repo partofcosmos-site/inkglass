@@ -49,6 +49,8 @@ class IconChipView(
         FADE_INK,
         APP_PIN,
         CUTOUT_CROP,
+        LASSO,
+        PASTE,
         CLOSE_X
     }
 
@@ -355,6 +357,25 @@ class IconChipView(
                 canvas.drawLine(cx - r * 0.78f, cy + b, cx + r * 0.78f, cy + b, strokePaint)
                 canvas.drawLine(cx - r * 0.78f, cy - b, cx + b, cy - b, strokePaint)
                 canvas.drawLine(cx + b, cy - b, cx + b, cy + r * 0.78f, strokePaint)
+            }
+            IconType.LASSO -> {
+                // Dashed oval lasso loop + bottom knot tail
+                val oldEffect = strokePaint.pathEffect
+                strokePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(r * 0.32f, r * 0.22f), 0f)
+                val oval = RectF(cx - r * 0.68f, cy - r * 0.54f, cx + r * 0.68f, cy + r * 0.36f)
+                canvas.drawOval(oval, strokePaint)
+                strokePaint.pathEffect = oldEffect
+                canvas.drawCircle(cx + r * 0.14f, cy + r * 0.42f, r * 0.14f, fillPaint)
+                canvas.drawLine(cx + r * 0.14f, cy + r * 0.42f, cx + r * 0.56f, cy + r * 0.78f, strokePaint)
+            }
+            IconType.PASTE -> {
+                // Clipboard body + top clip bar
+                val body = RectF(cx - r * 0.52f, cy - r * 0.42f, cx + r * 0.52f, cy + r * 0.70f)
+                canvas.drawRoundRect(body, r * 0.16f, r * 0.16f, strokePaint)
+                val clip = RectF(cx - r * 0.26f, cy - r * 0.66f, cx + r * 0.26f, cy - r * 0.32f)
+                canvas.drawRoundRect(clip, r * 0.10f, r * 0.10f, fillPaint)
+                canvas.drawLine(cx - r * 0.24f, cy + r * 0.06f, cx + r * 0.24f, cy + r * 0.06f, strokePaint)
+                canvas.drawLine(cx - r * 0.24f, cy + r * 0.34f, cx + r * 0.14f, cy + r * 0.34f, strokePaint)
             }
             IconType.CLOSE_X -> {
                 val d = u * 0.56f

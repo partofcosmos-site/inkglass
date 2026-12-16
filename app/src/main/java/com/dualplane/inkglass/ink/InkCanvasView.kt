@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
@@ -68,6 +69,80 @@ class InkCanvasView(context: Context) : View(context) {
     var onStrokeStateChanged: ((isDrawing: Boolean) -> Unit)? = null
     var onHistoryChanged: ((canUndo: Boolean, canRedo: Boolean, strokeCount: Int) -> Unit)? = null
     var onStrokesMutated: (() -> Unit)? = null
+    var onClipboardChanged: ((count: Int) -> Unit)? = null
+    var onSelectionFeedback: ((title: String, subtitle: String) -> Unit)? = null
+
+    // Hardware RenderNode dry-ink cache (eliminates periodic 120Hz frame glitches during active writing)
+    private val dryCacheNode = RenderNode("InkGlassDryCache")
+    private var dryCacheDirty = true
+    private var dryCacheW = 0
+    private var dryCacheH = 0
+
+    // Samsung-Notes-grade Freehand Lasso Selection state
+    private enum class LassoDragMode { NONE, DRAW_LASSO, MOVE, RESIZE_BR }
+    private val selectedStrokeIds = LinkedHashSet<Long>()
+    private val selectionBounds = RectF()
+    private val lassoPoints = ArrayList<Pair<Float, Float>>(128)
+    private val lassoPath = Path()
+    private var lassoDragMode = LassoDragMode.NONE
+    private var lassoDownX = 0f
+    private var lassoDownY = 0f
+    private var dragDeltaX = 0f
+    private var dragDeltaY = 0f
+    private var resizeScale = 1f
+    private var resizePivotX = 0f
+    private var resizePivotY = 0f
+    private var resizeStartDist = 1f
+    private val dragOriginalStrokes = ArrayList<InkStroke>()
+    private val lassoActionRects = Array(5) { RectF() }
+    private val lassoActionLabels = arrayOf("COPY", "DUP", "CLR", "DEL", "OK")
+    private val lassoRecolorCycle = intArrayOf(
+        0xFF38BDF8.toInt(), 0xFFFB7185.toInt(), 0xFFFACC15.toInt(),
+        0xFF34D399.toInt(), 0xFFA78BFA.toInt(), 0xFFFFFFFF.toInt()
+    )
+    private val lassoStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xFFA78BFA.toInt()
+        strokeWidth = 3.5f
+        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
+    }
+    private val lassoFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x22A78BFA
+    }
+    private val selBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xEE38BDF8.toInt()
+        strokeWidth = 3.0f
+        pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
+    }
+    private val selBoxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x1638BDF8
+    }
+    private val selHandleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFF38BDF8.toInt()
+    }
+    private val selHandleRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.WHITE
+        strokeWidth = 3.2f
+    }
+    private val selBarBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xF00B1220.toInt()
+    }
+    private val selBarBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0x8838BDF8.toInt()
+        strokeWidth = 2.2f
+    }
+    private val selBarTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF8FAFC.toInt()
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
 
     private val strokes = ArrayList<InkStroke>()
     private val undoStack = ArrayDeque<UndoCommand>()
@@ -190,7 +265,7 @@ class InkCanvasView(context: Context) : View(context) {
                     }
                 }
             }
-            if (removedAny) notifyHistory()
+            if (removedAny) { invalidateDryCache(); notifyHistory() }
             val flashActive = nowMs < shutterFlashUntilMs
             if (laserTrail.isNotEmpty() || hasEphemeral || flashActive) {
                 invalidate()
@@ -220,13 +295,366 @@ class InkCanvasView(context: Context) : View(context) {
     fun canUndo(): Boolean = undoStack.isNotEmpty()
     fun canRedo(): Boolean = redoStack.isNotEmpty()
 
+    private fun invalidateDryCache() {
+        dryCacheDirty = true
+    }
+
+    fun hasClipboardStrokes(): Boolean = sharedClipboard.isNotEmpty()
+
+    fun clearSelection() {
+        if (selectedStrokeIds.isNotEmpty() || lassoPoints.isNotEmpty()) {
+            selectedStrokeIds.clear()
+            lassoPoints.clear()
+            lassoPath.reset()
+            lassoDragMode = LassoDragMode.NONE
+            dragDeltaX = 0f; dragDeltaY = 0f; resizeScale = 1f
+            dragOriginalStrokes.clear()
+            invalidateDryCache()
+            invalidate()
+        }
+    }
+
+    fun pasteClipboardStrokes(): Boolean {
+        if (sharedClipboard.isEmpty()) return false
+        val srcBounds = LassoSelectionHelper.unionBounds(sharedClipboard) ?: return false
+        val targetCx = (if (width > 0) width * 0.5f else srcBounds.centerX()) + pasteCascadeOffset * 28f
+        val targetCy = (if (height > 0) height * 0.45f else srcBounds.centerY()) + pasteCascadeOffset * 28f
+        pasteCascadeOffset = (pasteCascadeOffset + 1) % 5
+        val dx = targetCx - srcBounds.centerX()
+        val dy = targetCy - srcBounds.centerY()
+        val pasted = sharedClipboard.map { it.translated(dx, dy, freshId = true) }
+        strokes.addAll(pasted)
+        pushUndoInternal(UndoCommand.AddStrokes(pasted), clearRedo = true)
+        activeBrush = BrushType.LASSO
+        selectedStrokeIds.clear()
+        pasted.forEach { selectedStrokeIds.add(it.id) }
+        recomputeSelectionBounds()
+        invalidateDryCache()
+        notifyHistory()
+        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        onSelectionFeedback?.invoke("Pasted ${pasted.size} strokes", "Drag to reposition or corner handle to resize")
+        invalidate()
+        return true
+    }
+
+    private fun recomputeSelectionBounds() {
+        val sel = strokes.filter { it.id in selectedStrokeIds }
+        val u = LassoSelectionHelper.unionBounds(sel)
+        if (u != null) {
+            selectionBounds.set(u)
+            selectionBounds.inset(-16f, -16f)
+        } else {
+            selectedStrokeIds.clear()
+            selectionBounds.setEmpty()
+        }
+    }
+
+    private fun handleLassoActionTap(x: Float, y: Float): Boolean {
+        if (selectedStrokeIds.isEmpty()) return false
+        for (i in lassoActionRects.indices) {
+            if (lassoActionRects[i].contains(x, y)) {
+                val sel = strokes.filter { it.id in selectedStrokeIds }
+                if (sel.isEmpty()) return true
+                when (i) {
+                    0 -> { // COPY (vector clipboard + system ClipboardManager transparent PNG)
+                        sharedClipboard.clear()
+                        sharedClipboard.addAll(sel.map { it.translated(0f, 0f, freshId = false) })
+                        pasteCascadeOffset = 0
+                        onClipboardChanged?.invoke(sharedClipboard.size)
+                        val copiedPng = LassoSelectionHelper.copySelectionPngToSystemClipboard(context, this, sel)
+                        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        onSelectionFeedback?.invoke(
+                            "Copied ${sel.size} strokes",
+                            if (copiedPng) "Tap PASTE here or paste PNG in Samsung Notes / WhatsApp" else "Tap PASTE on dock to stamp anywhere"
+                        )
+                    }
+                    1 -> { // DUPLICATE
+                        val d = 38f
+                        val dupes = sel.map { it.translated(d, d, freshId = true) }
+                        strokes.addAll(dupes)
+                        pushUndoInternal(UndoCommand.AddStrokes(dupes), clearRedo = true)
+                        selectedStrokeIds.clear()
+                        dupes.forEach { selectedStrokeIds.add(it.id) }
+                        recomputeSelectionBounds()
+                        invalidateDryCache()
+                        notifyHistory()
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onSelectionFeedback?.invoke("Duplicated ${dupes.size} strokes", "Drag to place")
+                    }
+                    2 -> { // RECOLOR
+                        val curColor = sel.first().color
+                        val nextColor = if (curColor != activeColor) activeColor else {
+                            val idx = lassoRecolorCycle.indexOf(curColor)
+                            lassoRecolorCycle[(idx + 1) % lassoRecolorCycle.size]
+                        }
+                        val before = ArrayList<InkStroke>(sel.size)
+                        val after = ArrayList<InkStroke>(sel.size)
+                        for (idx in strokes.indices) {
+                            val s = strokes[idx]
+                            if (s.id in selectedStrokeIds) {
+                                before.add(s)
+                                val updated = s.copy(color = nextColor)
+                                strokes[idx] = updated
+                                after.add(updated)
+                            }
+                        }
+                        pushUndoInternal(UndoCommand.ReplaceStrokes(before, after), clearRedo = true)
+                        invalidateDryCache()
+                        notifyHistory()
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    3 -> { // DELETE
+                        val removed = strokes.filter { it.id in selectedStrokeIds }
+                        strokes.removeAll { it.id in selectedStrokeIds }
+                        pushUndoInternal(UndoCommand.RemoveStrokes(removed), clearRedo = true)
+                        selectedStrokeIds.clear()
+                        selectionBounds.setEmpty()
+                        invalidateDryCache()
+                        notifyHistory()
+                        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    }
+                    4 -> { // DONE
+                        clearSelection()
+                    }
+                }
+                invalidate()
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun handleLassoMotionEvent(event: MotionEvent, offsetX: Float, offsetY: Float): Boolean {
+        val x = event.x + offsetX
+        val y = event.y + offsetY
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                activePointerId = event.getPointerId(0)
+                lassoDownX = x; lassoDownY = y
+                dragDeltaX = 0f; dragDeltaY = 0f; resizeScale = 1f
+
+                // 1. Check floating action bar buttons first
+                if (handleLassoActionTap(x, y)) {
+                    lassoDragMode = LassoDragMode.NONE
+                    return true
+                }
+
+                // 2. Check bottom-right resize handle
+                if (selectedStrokeIds.isNotEmpty()) {
+                    val hDist = hypot((x - selectionBounds.right).toDouble(), (y - selectionBounds.bottom).toDouble()).toFloat()
+                    if (hDist <= 38f * resources.displayMetrics.density / 2f + 16f) {
+                        lassoDragMode = LassoDragMode.RESIZE_BR
+                        resizePivotX = selectionBounds.left
+                        resizePivotY = selectionBounds.top
+                        resizeStartDist = hypot(
+                            (selectionBounds.right - resizePivotX).toDouble(),
+                            (selectionBounds.bottom - resizePivotY).toDouble()
+                        ).toFloat().coerceAtLeast(24f)
+                        dragOriginalStrokes.clear()
+                        dragOriginalStrokes.addAll(strokes.filter { it.id in selectedStrokeIds })
+                        onStrokeStateChanged?.invoke(true)
+                        return true
+                    }
+
+                    // 3. Check drag inside selection box -> MOVE
+                    if (selectionBounds.contains(x, y)) {
+                        lassoDragMode = LassoDragMode.MOVE
+                        dragOriginalStrokes.clear()
+                        dragOriginalStrokes.addAll(strokes.filter { it.id in selectedStrokeIds })
+                        onStrokeStateChanged?.invoke(true)
+                        return true
+                    }
+                }
+
+                // 4. Otherwise start a fresh freehand lasso loop
+                selectedStrokeIds.clear()
+                selectionBounds.setEmpty()
+                lassoPoints.clear()
+                lassoPath.reset()
+                lassoPoints.add(x to y)
+                lassoPath.moveTo(x, y)
+                lassoDragMode = LassoDragMode.DRAW_LASSO
+                onStrokeStateChanged?.invoke(true)
+                invalidate()
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val pIdx = event.findPointerIndex(activePointerId)
+                if (pIdx < 0) return false
+                val mx = event.getX(pIdx) + offsetX
+                val my = event.getY(pIdx) + offsetY
+                when (lassoDragMode) {
+                    LassoDragMode.DRAW_LASSO -> {
+                        val last = lassoPoints.lastOrNull()
+                        if (last == null || hypot((mx - last.first).toDouble(), (my - last.second).toDouble()) >= 6.0) {
+                            lassoPoints.add(mx to my)
+                            lassoPath.lineTo(mx, my)
+                            invalidate()
+                        }
+                    }
+                    LassoDragMode.MOVE -> {
+                        dragDeltaX = mx - lassoDownX
+                        dragDeltaY = my - lassoDownY
+                        invalidate()
+                    }
+                    LassoDragMode.RESIZE_BR -> {
+                        val curDist = hypot((mx - resizePivotX).toDouble(), (my - resizePivotY).toDouble()).toFloat()
+                        resizeScale = (curDist / resizeStartDist).coerceIn(0.25f, 4.0f)
+                        invalidate()
+                    }
+                    LassoDragMode.NONE -> Unit
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                when (lassoDragMode) {
+                    LassoDragMode.DRAW_LASSO -> {
+                        if (!cancelled) {
+                            if (lassoPoints.size >= 4) {
+                                val hits = LassoSelectionHelper.findStrokesInLasso(strokes, lassoPoints)
+                                selectedStrokeIds.clear()
+                                selectedStrokeIds.addAll(hits)
+                            }
+                            // Single-tap fallback: select stroke directly under tap!
+                            if (selectedStrokeIds.isEmpty()) {
+                                val tapR = 28f
+                                val hitStroke = strokes.lastOrNull { s ->
+                                    s.snapped !is SnappedGeometry.SpotlightRect && hitTestStroke(s, lassoDownX, lassoDownY, tapR * tapR, tapR)
+                                }
+                                if (hitStroke != null) selectedStrokeIds.add(hitStroke.id)
+                            }
+                            if (selectedStrokeIds.isNotEmpty()) {
+                                recomputeSelectionBounds()
+                                performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            }
+                        }
+                        lassoPoints.clear()
+                        lassoPath.reset()
+                    }
+                    LassoDragMode.MOVE -> {
+                        if (!cancelled && (abs(dragDeltaX) > 2f || abs(dragDeltaY) > 2f) && dragOriginalStrokes.isNotEmpty()) {
+                            val byId = dragOriginalStrokes.associateBy { it.id }
+                            val after = ArrayList<InkStroke>(dragOriginalStrokes.size)
+                            for (i in strokes.indices) {
+                                val orig = byId[strokes[i].id] ?: continue
+                                val moved = orig.translated(dragDeltaX, dragDeltaY, freshId = false)
+                                strokes[i] = moved
+                                after.add(moved)
+                            }
+                            pushUndoInternal(UndoCommand.ReplaceStrokes(dragOriginalStrokes.toList(), after), clearRedo = true)
+                            recomputeSelectionBounds()
+                            invalidateDryCache()
+                            notifyHistory()
+                        }
+                        dragDeltaX = 0f; dragDeltaY = 0f
+                        dragOriginalStrokes.clear()
+                    }
+                    LassoDragMode.RESIZE_BR -> {
+                        if (!cancelled && abs(resizeScale - 1f) > 0.02f && dragOriginalStrokes.isNotEmpty()) {
+                            val byId = dragOriginalStrokes.associateBy { it.id }
+                            val after = ArrayList<InkStroke>(dragOriginalStrokes.size)
+                            for (i in strokes.indices) {
+                                val orig = byId[strokes[i].id] ?: continue
+                                val scaled = orig.scaled(resizePivotX, resizePivotY, resizeScale, freshId = false)
+                                strokes[i] = scaled
+                                after.add(scaled)
+                            }
+                            pushUndoInternal(UndoCommand.ReplaceStrokes(dragOriginalStrokes.toList(), after), clearRedo = true)
+                            recomputeSelectionBounds()
+                            invalidateDryCache()
+                            notifyHistory()
+                        }
+                        resizeScale = 1f
+                        dragOriginalStrokes.clear()
+                    }
+                    LassoDragMode.NONE -> Unit
+                }
+                lassoDragMode = LassoDragMode.NONE
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+                onStrokeStateChanged?.invoke(false)
+                invalidate()
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun drawLassoOverlay(canvas: Canvas) {
+        if (lassoDragMode == LassoDragMode.DRAW_LASSO && lassoPoints.size >= 2) {
+            canvas.drawPath(lassoPath, lassoFillPaint)
+            canvas.drawPath(lassoPath, lassoStrokePaint)
+        }
+        if (selectedStrokeIds.isEmpty()) return
+
+        // Compute live transformed selection bounds
+        val box = RectF(selectionBounds)
+        if (lassoDragMode == LassoDragMode.MOVE) {
+            box.offset(dragDeltaX, dragDeltaY)
+        } else if (lassoDragMode == LassoDragMode.RESIZE_BR) {
+            box.set(
+                resizePivotX + (box.left - resizePivotX) * resizeScale,
+                resizePivotY + (box.top - resizePivotY) * resizeScale,
+                resizePivotX + (box.right - resizePivotX) * resizeScale,
+                resizePivotY + (box.bottom - resizePivotY) * resizeScale
+            )
+        }
+
+        canvas.drawRoundRect(box, 14f, 14f, selBoxFillPaint)
+        canvas.drawRoundRect(box, 14f, 14f, selBoxPaint)
+
+        // Bottom-right resize handle knob
+        val dp = resources.displayMetrics.density
+        canvas.drawCircle(box.right, box.bottom, 10.5f * dp, selHandleFillPaint)
+        canvas.drawCircle(box.right, box.bottom, 10.5f * dp, selHandleRingPaint)
+
+        // Floating action pill bar (hidden while actively dragging/resizing)
+        if (lassoDragMode == LassoDragMode.NONE) {
+            val btnW = 50f * dp
+            val btnH = 34f * dp
+            val gap = 4f * dp
+            val totalW = btnW * 5 + gap * 4 + 14f * dp
+            val barH = btnH + 10f * dp
+            val barLeft = (box.centerX() - totalW / 2f).coerceIn(10f * dp, (width - totalW - 10f * dp).coerceAtLeast(10f * dp))
+            val aboveTop = box.top - barH - 12f * dp
+            val barTop = if (aboveTop >= 12f * dp) aboveTop else (box.bottom + 14f * dp).coerceAtMost((height - barH - 12f * dp).coerceAtLeast(12f * dp))
+            val barRect = RectF(barLeft, barTop, barLeft + totalW, barTop + barH)
+
+            canvas.drawRoundRect(barRect, barH / 2f, barH / 2f, selBarBgPaint)
+            canvas.drawRoundRect(barRect, barH / 2f, barH / 2f, selBarBorderPaint)
+
+            selBarTextPaint.textSize = 11.5f * dp
+            val fm = selBarTextPaint.fontMetrics
+            val textOffsetY = -(fm.ascent + fm.descent) / 2f
+            var curX = barLeft + 7f * dp
+            for (i in lassoActionLabels.indices) {
+                val r = lassoActionRects[i]
+                r.set(curX, barTop + 5f * dp, curX + btnW, barTop + 5f * dp + btnH)
+                selBarTextPaint.color = when (i) {
+                    0 -> 0xFF38BDF8.toInt() // COPY cyan
+                    1 -> 0xFFA78BFA.toInt() // DUP violet
+                    2 -> 0xFFFACC15.toInt() // CLR amber
+                    3 -> 0xFFFB7185.toInt() // DEL rose
+                    else -> 0xFF34D399.toInt() // OK emerald
+                }
+                canvas.drawText(lassoActionLabels[i], r.centerX(), r.centerY() + textOffsetY, selBarTextPaint)
+                curX += btnW + gap
+            }
+        }
+    }
+
     fun loadSheetStrokes(loaded: List<InkStroke>) {
         strokes.clear()
         strokes.addAll(loaded)
+        selectedStrokeIds.clear()
+        selectionBounds.setEmpty()
         undoStack.clear()
         redoStack.clear()
         undoBytes = 0
         nextCalloutNumber = (loaded.mapNotNull { (it.snapped as? SnappedGeometry.CalloutBadge)?.number }.maxOrNull() ?: 0) + 1
+        invalidateDryCache()
         notifyHistory()
         invalidate()
     }
@@ -241,12 +669,22 @@ class InkCanvasView(context: Context) : View(context) {
         undoBytes -= cmd.estimatedBytes()
         when (cmd) {
             is UndoCommand.AddStroke -> strokes.removeAll { it.id == cmd.stroke.id }
+            is UndoCommand.AddStrokes -> {
+                val ids = cmd.added.map { it.id }.toSet()
+                strokes.removeAll { it.id in ids }
+            }
             is UndoCommand.RemoveStrokes -> strokes.addAll(cmd.removed)
+            is UndoCommand.ReplaceStrokes -> {
+                val map = cmd.before.associateBy { it.id }
+                for (i in strokes.indices) { map[strokes[i].id]?.let { strokes[i] = it } }
+            }
             is UndoCommand.ClearAll -> {
                 strokes.clear()
                 strokes.addAll(cmd.previous)
             }
         }
+        selectedStrokeIds.clear(); selectionBounds.setEmpty()
+        invalidateDryCache()
         nextCalloutNumber = (strokes.mapNotNull { (it.snapped as? SnappedGeometry.CalloutBadge)?.number }.maxOrNull() ?: 0) + 1
         redoStack.addLast(cmd)
         notifyHistory()
@@ -257,12 +695,19 @@ class InkCanvasView(context: Context) : View(context) {
         val cmd = redoStack.pollLast() ?: return
         when (cmd) {
             is UndoCommand.AddStroke -> strokes.add(cmd.stroke)
+            is UndoCommand.AddStrokes -> strokes.addAll(cmd.added)
             is UndoCommand.RemoveStrokes -> {
                 val ids = cmd.removed.map { it.id }.toSet()
                 strokes.removeAll { it.id in ids }
             }
+            is UndoCommand.ReplaceStrokes -> {
+                val map = cmd.after.associateBy { it.id }
+                for (i in strokes.indices) { map[strokes[i].id]?.let { strokes[i] = it } }
+            }
             is UndoCommand.ClearAll -> strokes.clear()
         }
+        selectedStrokeIds.clear(); selectionBounds.setEmpty()
+        invalidateDryCache()
         nextCalloutNumber = (strokes.mapNotNull { (it.snapped as? SnappedGeometry.CalloutBadge)?.number }.maxOrNull() ?: 0) + 1
         pushUndoInternal(cmd, clearRedo = false)
         notifyHistory()
@@ -272,6 +717,7 @@ class InkCanvasView(context: Context) : View(context) {
     fun commitExternalStroke(stroke: InkStroke) {
         strokes.add(stroke)
         pushUndoInternal(UndoCommand.AddStroke(stroke), clearRedo = true)
+        invalidateDryCache()
         notifyHistory()
         onStrokesMutated?.invoke()
         invalidate()
@@ -281,7 +727,9 @@ class InkCanvasView(context: Context) : View(context) {
         if (strokes.isEmpty()) return
         pushUndoInternal(UndoCommand.ClearAll(strokes.toList()), clearRedo = true)
         strokes.clear()
+        selectedStrokeIds.clear(); selectionBounds.setEmpty()
         nextCalloutNumber = 1
+        invalidateDryCache()
         notifyHistory()
         invalidate()
     }
@@ -312,6 +760,13 @@ class InkCanvasView(context: Context) : View(context) {
         } else {
             getLocationOnScreen(screenLoc)
             offsetX = -screenLoc[0].toFloat(); offsetY = -screenLoc[1].toFloat()
+        }
+
+        val isLassoTouch = activeBrush == BrushType.LASSO &&
+            toolType != MotionEvent.TOOL_TYPE_ERASER &&
+            !(isStylus && (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0)
+        if (isLassoTouch) {
+            return handleLassoMotionEvent(event, offsetX, offsetY)
         }
 
         predictor?.record(event)
@@ -436,7 +891,13 @@ class InkCanvasView(context: Context) : View(context) {
                 return true
             }
 
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
+                    event.getPointerId(event.actionIndex) != activePointerId
+                ) {
+                    // Ignore non-active palm/finger lift while S Pen is still drawing
+                    return true
+                }
                 handler.removeCallbacks(dwellRunnable)
                 val palmCanceled = Build.VERSION.SDK_INT >= 33 && (event.flags and MotionEvent.FLAG_CANCELED) != 0
                 val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || palmCanceled
@@ -447,6 +908,7 @@ class InkCanvasView(context: Context) : View(context) {
                         if (cancelled) strokes.addAll(pendingErasedStrokes)
                         else pushUndoInternal(UndoCommand.RemoveStrokes(pendingErasedStrokes.toList()), clearRedo = true)
                         pendingErasedStrokes.clear()
+                        invalidateDryCache()
                         notifyHistory()
                     }
                 } else if (!cancelled && activeBrushEffective != BrushType.LASER && activePoints.isNotEmpty()) {
@@ -509,6 +971,7 @@ class InkCanvasView(context: Context) : View(context) {
                         strokes.add(stroke)
                         if (!ephemeral) pushUndoInternal(UndoCommand.AddStroke(stroke), clearRedo = true)
                         else ensureAnimRunning()
+                        invalidateDryCache()
                         notifyHistory()
                     }
                 }
@@ -549,27 +1012,47 @@ class InkCanvasView(context: Context) : View(context) {
         if (prev != null && dist < 0.7f) return
         val dtSec = if (prev != null) ((tNs - prev.timestampNs) / 1_000_000_000f).coerceAtLeast(1e-4f) else 0.008f
         val velocity = dist / dtSec
-        val pressure = if (isStylus) rawPressure.coerceIn(0.08f, 1.0f) else {
+        val pressure = if (isStylus) {
+            val rawP = rawPressure.coerceIn(0.10f, 1.0f)
+            lastSimPressure += (rawP - lastSimPressure) * 0.68f
+            lastSimPressure
+        } else {
             val target = (1.0f - (velocity / 2400f)).coerceIn(0.28f, 0.92f)
             lastSimPressure += (target - lastSimPressure) * 0.35f; lastSimPressure
         }
         activePoints.add(StrokePoint(fx, fy, pressure, tNs, velocity))
     }
 
-    private fun resolvePressure(event: MotionEvent, pointerIndex: Int, isStylus: Boolean, velocity: Float): Float =
-        if (isStylus) event.getPressure(pointerIndex).coerceIn(0.08f, 1.0f)
+    private fun resolvePressure(event: MotionEvent, pointerIndex: Int, isStylus: Boolean, velocity: Float): Float {
+        val p = if (isStylus) event.getPressure(pointerIndex).coerceIn(0.10f, 1.0f)
         else (1.0f - (velocity / 2400f)).coerceIn(0.28f, 0.92f)
+        lastSimPressure = p
+        return p
+    }
 
     private fun buildPredictions(event: MotionEvent, offsetX: Float, offsetY: Float): List<StrokePoint> {
+        val anchor = activePoints.lastOrNull() ?: return emptyList()
         val predicted = predictor?.predict() ?: return emptyList()
         val out = ArrayList<StrokePoint>(predicted.historySize + 1)
         try {
             val idx = predicted.findPointerIndex(activePointerId)
             if (idx >= 0) {
+                var prevX = anchor.x
+                var prevY = anchor.y
                 for (h in 0 until predicted.historySize) {
-                    out.add(StrokePoint(predicted.getHistoricalX(idx, h) + offsetX, predicted.getHistoricalY(idx, h) + offsetY, lastSimPressure, predicted.getHistoricalEventTime(h) * 1_000_000L))
+                    val px = predicted.getHistoricalX(idx, h) + offsetX
+                    val py = predicted.getHistoricalY(idx, h) + offsetY
+                    if (hypot((px - prevX).toDouble(), (py - prevY).toDouble()) > 26.0) break
+                    val pp = predicted.getHistoricalPressure(idx, h).takeIf { it > 0.06f } ?: lastSimPressure
+                    out.add(StrokePoint(px, py, pp, predicted.getHistoricalEventTime(h) * 1_000_000L))
+                    prevX = px; prevY = py
                 }
-                out.add(StrokePoint(predicted.getX(idx) + offsetX, predicted.getY(idx) + offsetY, lastSimPressure, predicted.eventTime * 1_000_000L))
+                val px = predicted.getX(idx) + offsetX
+                val py = predicted.getY(idx) + offsetY
+                if (hypot((px - prevX).toDouble(), (py - prevY).toDouble()) <= 26.0) {
+                    val pp = predicted.getPressure(idx).takeIf { it > 0.06f } ?: lastSimPressure
+                    out.add(StrokePoint(px, py, pp, predicted.eventTime * 1_000_000L))
+                }
             }
         } finally { predicted.recycle() }
         return out
@@ -586,6 +1069,7 @@ class InkCanvasView(context: Context) : View(context) {
             if (hitTestStroke(s, x, y, r2, radius)) {
                 it.remove()
                 pendingErasedStrokes.add(s)
+                invalidateDryCache()
             }
         }
     }
@@ -656,23 +1140,62 @@ class InkCanvasView(context: Context) : View(context) {
         val liveSpotlight = activeSnapped as? SnappedGeometry.SpotlightRect
         renderSpotlights(canvas, strokes, liveSpotlight, width.toFloat(), height.toFloat(), scratchRect)
 
-        // 1. Committed strokes
-        for (s in strokes) {
-            if (s.snapped is SnappedGeometry.SpotlightRect) continue
-            val fadeMult = if (s.ephemeralFadeMs > 0L) {
-                val age = (nowMs - s.createdAtMs).coerceAtLeast(0L)
-                val hold = (s.ephemeralFadeMs * 0.68f).toLong()
-                if (age <= hold) 1f
-                else (1f - (age - hold).toFloat() / (s.ephemeralFadeMs - hold).coerceAtLeast(1L)).coerceIn(0f, 1f)
-            } else 1f
-            drawStrokeInternal(
-                canvas = canvas, brush = s.brush, color = s.color, width = s.baseWidth,
-                opacity = s.opacity * fadeMult, pts = s.points, snapped = s.snapped,
-                bounds = s.bounds, cachedPath = s.cachedRibbonPath,
-                fillPaint = ribbonFillPaint, strokePaint = vectorStrokePaint,
-                hiPaint = highlighterPaint, lPaint = layerPaint,
-                workPath = scratchPath, workBounds = scratchBounds
-            )
+        // 1. Committed strokes (GPU RenderNode dry-ink cache when static -> eliminates 120Hz frame glitches)
+        val hasEphemeral = strokes.any { it.ephemeralFadeMs > 0L }
+        val useDryCache = canvas.isHardwareAccelerated && !hasEphemeral && selectedStrokeIds.isEmpty() && width > 0 && height > 0
+        if (useDryCache) {
+            if (dryCacheDirty || dryCacheW != width || dryCacheH != height || !dryCacheNode.hasDisplayList()) {
+                dryCacheW = width; dryCacheH = height
+                dryCacheNode.setPosition(0, 0, width, height)
+                val rc = dryCacheNode.beginRecording(width, height)
+                try {
+                    for (s in strokes) {
+                        if (s.snapped is SnappedGeometry.SpotlightRect) continue
+                        drawStrokeInternal(
+                            canvas = rc, brush = s.brush, color = s.color, width = s.baseWidth,
+                            opacity = s.opacity, pts = s.points, snapped = s.snapped,
+                            bounds = s.bounds, cachedPath = s.cachedRibbonPath,
+                            fillPaint = ribbonFillPaint, strokePaint = vectorStrokePaint,
+                            hiPaint = highlighterPaint, lPaint = layerPaint,
+                            workPath = scratchPath, workBounds = scratchBounds
+                        )
+                    }
+                } finally {
+                    dryCacheNode.endRecording()
+                }
+                dryCacheDirty = false
+            }
+            canvas.drawRenderNode(dryCacheNode)
+        } else {
+            for (s in strokes) {
+                if (s.snapped is SnappedGeometry.SpotlightRect) continue
+                val fadeMult = if (s.ephemeralFadeMs > 0L) {
+                    val age = (nowMs - s.createdAtMs).coerceAtLeast(0L)
+                    val hold = (s.ephemeralFadeMs * 0.68f).toLong()
+                    if (age <= hold) 1f
+                    else (1f - (age - hold).toFloat() / (s.ephemeralFadeMs - hold).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                } else 1f
+                val isSelected = s.id in selectedStrokeIds
+                if (isSelected && (lassoDragMode == LassoDragMode.MOVE || lassoDragMode == LassoDragMode.RESIZE_BR)) {
+                    canvas.save()
+                    if (lassoDragMode == LassoDragMode.MOVE) {
+                        canvas.translate(dragDeltaX, dragDeltaY)
+                    } else {
+                        canvas.scale(resizeScale, resizeScale, resizePivotX, resizePivotY)
+                    }
+                }
+                drawStrokeInternal(
+                    canvas = canvas, brush = s.brush, color = s.color, width = s.baseWidth,
+                    opacity = s.opacity * fadeMult, pts = s.points, snapped = s.snapped,
+                    bounds = s.bounds, cachedPath = s.cachedRibbonPath,
+                    fillPaint = ribbonFillPaint, strokePaint = vectorStrokePaint,
+                    hiPaint = highlighterPaint, lPaint = layerPaint,
+                    workPath = scratchPath, workBounds = scratchBounds
+                )
+                if (isSelected && (lassoDragMode == LassoDragMode.MOVE || lassoDragMode == LassoDragMode.RESIZE_BR)) {
+                    canvas.restore()
+                }
+            }
         }
 
         // 2. Active live stroke
@@ -701,6 +1224,9 @@ class InkCanvasView(context: Context) : View(context) {
             canvas.drawCircle(eraserCursorX, eraserCursorY, eraserCursorRadius, eraserFillPaint)
             canvas.drawCircle(eraserCursorX, eraserCursorY, eraserCursorRadius, eraserRingPaint)
         }
+
+        // 4.5 Lasso loop, selection box, resize knob & floating action pill
+        drawLassoOverlay(canvas)
 
         // 5. Capture shutter flash
         if (nowMs < shutterFlashUntilMs) {
@@ -903,6 +1429,8 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     companion object {
+        private val sharedClipboard = ArrayList<InkStroke>()
+        private var pasteCascadeOffset = 0
         private const val MAX_UNDO_DEPTH = 100
         private const val MAX_UNDO_BYTES = 16 * 1024 * 1024
 
