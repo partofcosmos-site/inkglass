@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="true"
@@ -26,6 +28,32 @@
             </intent-filter>
         </activity>
 
+        <!-- Headless zero-flicker Toggle Activity for Side Key, One Hand Operation+, RegiStar, Pentastic -->
+        <activity
+            android:name=".overlay.InkGlassToggleActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
+        <activity-alias
+            android:name=".ToggleLauncherAlias"
+            android:targetActivity=".overlay.InkGlassToggleActivity"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_ink"
+            android:label="Toggle InkGlass">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Zero-idle on-demand overlay service: runs ONLY while overlay is visible -->
         <service
             android:name=".overlay.InkOverlayService"
@@ -46,9 +74,18 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TILE_CATEGORY"
+                android:value="CATEGORY_DISPLAY" />
         </service>
 
-        <!-- Optional AccessibilityService: unlocks simultaneous S Pen write + finger scroll & zero-dialog composite screenshot -->
+        <!-- Optional AccessibilityService: unlocks simultaneous S Pen write + finger scroll, Vol-Chord wake, & composite capture -->
         <service
             android:name=".overlay.InkAccessibilityService"
             android:exported="true"

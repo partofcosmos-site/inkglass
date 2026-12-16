@@ -353,4 +353,55 @@ class InkGlassLiveSkiaQaTest {
 
         host.detach()
     }
+
+    @Test
+    fun v6ZoomBoxAndAiClientWork() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        // 1. Verify InkAiClient math formatting & SSE JSON parsing
+        val formatted = com.dualplane.inkglass.ai.InkAiClient.formatReadableMath("$$\\int_0^\\infty e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}$$")
+        assertTrue(formatted.contains("∫"))
+        assertTrue(formatted.contains("∞"))
+        assertTrue(formatted.contains("π"))
+        assertTrue(formatted.contains("√"))
+
+        val gemChunk = com.dualplane.inkglass.ai.InkAiClient.extractTextChunk(
+            "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"x = 42\"}]}}]}"
+        )
+        assertEquals("x = 42", gemChunk)
+        val cfChunk = com.dualplane.inkglass.ai.InkAiClient.extractTextChunk("{\"text\":\"gemma ok\"}")
+        assertEquals("gemma ok", cfChunk)
+
+        // 2. Verify ZoomBoxStripView auto-advance & carriage return + external stroke commit
+        val canvas = InkCanvasView(ctx)
+        canvas.layout(0, 0, 1080, 2340)
+        var lastTarget: android.graphics.RectF? = null
+        val zb = com.dualplane.inkglass.overlay.ZoomBoxStripView(ctx, canvas, { lastTarget = it }, {})
+        zb.initializeForCanvas(1080, 2340)
+        val startLeft = zb.targetRect.left
+        val startTop = zb.targetRect.top
+        zb.autoAdvance()
+        assertTrue("ZoomBox must advance right", zb.targetRect.left > startLeft)
+        zb.carriageReturn()
+        assertEquals("Carriage return must reset to left margin", startLeft, zb.targetRect.left, 0.5f)
+        assertTrue("Carriage return must move down", zb.targetRect.top > startTop)
+        org.junit.Assert.assertNotNull(lastTarget)
+
+        val extStroke = com.dualplane.inkglass.ink.InkStroke(
+            brush = BrushType.PEN,
+            color = 0xFF38BDF8.toInt(),
+            baseWidth = 4f,
+            opacity = 1f,
+            points = listOf(
+                com.dualplane.inkglass.ink.StrokePoint(100f, 200f, 0.7f, 1_000_000L),
+                com.dualplane.inkglass.ink.StrokePoint(180f, 220f, 0.7f, 2_000_000L)
+            )
+        )
+        canvas.commitExternalStroke(extStroke)
+        assertEquals(1, canvas.getStrokesSnapshot().size)
+        canvas.undo()
+        assertEquals(0, canvas.getStrokesSnapshot().size)
+        canvas.redo()
+        assertEquals(1, canvas.getStrokesSnapshot().size)
+    }
+
 }

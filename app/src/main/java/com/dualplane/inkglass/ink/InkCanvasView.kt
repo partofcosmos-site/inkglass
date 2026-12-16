@@ -4,12 +4,14 @@ import android.content.Context
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -46,6 +48,18 @@ class InkCanvasView(context: Context) : View(context) {
     var holdToSnapEnabled: Boolean = true
     var autoStraightenHighlighter: Boolean = true
     var vanishingInkEnabled: Boolean = false
+    var zoomTargetRect: RectF? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+    private val zoomFramePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xCC38BDF8.toInt()
+        strokeWidth = 3.2f
+        pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
+    }
+
     var inkHidden: Boolean = false
         set(value) {
             field = value
@@ -255,6 +269,14 @@ class InkCanvasView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun commitExternalStroke(stroke: InkStroke) {
+        strokes.add(stroke)
+        pushUndoInternal(UndoCommand.AddStroke(stroke), clearRedo = true)
+        notifyHistory()
+        onStrokesMutated?.invoke()
+        invalidate()
+    }
+
     fun clearAll() {
         if (strokes.isEmpty()) return
         pushUndoInternal(UndoCommand.ClearAll(strokes.toList()), clearRedo = true)
@@ -416,7 +438,8 @@ class InkCanvasView(context: Context) : View(context) {
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(dwellRunnable)
-                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                val palmCanceled = Build.VERSION.SDK_INT >= 33 && (event.flags and MotionEvent.FLAG_CANCELED) != 0
+                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || palmCanceled
                 eraserCursorVisible = false
 
                 if (activeBrushEffective == BrushType.ERASER) {

@@ -16,6 +16,10 @@ import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.text.InputType
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.Toast
 import android.widget.TextView
 import com.dualplane.inkglass.overlay.InkAccessibilityService
 import com.dualplane.inkglass.overlay.InkOverlayService
@@ -67,7 +71,7 @@ class MainActivity : Activity() {
 
         // Header Pill
         val deviceHasStylus = hasHardwareStylus()
-        val deviceTag = "${Build.MODEL} Â· ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} Â· v3.0"
+        val deviceTag = "${Build.MODEL} Â· ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} Â· v6.0"
         root.addView(TextView(this).apply {
             text = "  $deviceTag  "
             textSize = 11.5f
@@ -92,7 +96,7 @@ class MainActivity : Activity() {
         })
 
         root.addView(TextView(this).apply {
-            text = "True liquid-ink ribbons Â· 1-tap Draw/Scroll Â· Smart Arrows & Highlighter Â· Samsung Screen Recorder safe"
+            text = "Multi-page vector sheets · STEM Zoom-Box · Zero-clutter hardware wake · Free-tier Circle-to-Solve AI"
             textSize = 13.5f
             setTextColor(0xFF94A3B8.toInt())
             setPadding(0, (4 * dp).toInt(), 0, (22 * dp).toInt())
@@ -164,6 +168,125 @@ class MainActivity : Activity() {
             setTextColor(0xFF64748B.toInt())
             setPadding((4 * dp).toInt(), (14 * dp).toInt(), (4 * dp).toInt(), 0)
         })
+
+
+        // v6.0 Zero-Clutter Hardware Triggers Card
+        val trigCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
+            background = GradientDrawable().apply {
+                setColor(0xFF0F172A.toInt())
+                cornerRadius = 20 * dp
+                setStroke((1 * dp).toInt(), 0xFF1E293B.toInt())
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (14 * dp).toInt(); bottomMargin = (14 * dp).toInt() }
+        }
+        trigCard.addView(TextView(this).apply {
+            text = "Zero-Clutter Triggers (0 Floating Buttons)"
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(0xFF38BDF8.toInt())
+            setPadding(0, 0, 0, (6 * dp).toInt())
+        })
+        trigCard.addView(TextView(this).apply {
+            text = "Tip: Map Samsung Side Key double-press, Good Lock One Hand Operation+, RegiStar Back-Tap, or Pentastic to 'Toggle InkGlass' for instant flicker-free wake."
+            textSize = 12f
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        })
+        trigCard.addView(CheckBox(this).apply {
+            text = "Vol Up + Vol Down Quick Chord (<140ms)"
+            textSize = 13f
+            setTextColor(0xFFE2E8F0.toInt())
+            isChecked = InkSettings.isVolChordEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, checked -> InkSettings.setVolChordEnabled(this@MainActivity, checked) }
+        })
+        trigCard.addView(CheckBox(this).apply {
+            text = "S-Pen Detach Auto-Open / Insert Auto-Hide"
+            textSize = 13f
+            setTextColor(0xFFE2E8F0.toInt())
+            isChecked = InkSettings.isSpenDetachEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, checked -> InkSettings.setSpenDetachEnabled(this@MainActivity, checked) }
+        })
+        if (deviceHasStylus) {
+            trigCard.addView(CheckBox(this).apply {
+                text = "Invisible Top-Right Corner Stylus Hover-Wake"
+                textSize = 13f
+                setTextColor(0xFFE2E8F0.toInt())
+                isChecked = InkSettings.isStylusHoverWakeEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    InkSettings.setStylusHoverWakeEnabled(this@MainActivity, checked)
+                    InkAccessibilityService.instance?.syncStylusHoverCorner()
+                }
+            })
+        }
+        root.addView(trigCard)
+
+        // v6.0 Free-Tier Circle-to-Solve AI Card
+        val aiCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
+            background = GradientDrawable().apply {
+                setColor(0xFF0F172A.toInt())
+                cornerRadius = 20 * dp
+                setStroke((1 * dp).toInt(), 0x55A78BFA.toInt())
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (18 * dp).toInt() }
+        }
+        aiCard.addView(TextView(this).apply {
+            text = "✦ Free-Tier Circle-to-Solve AI"
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(0xFFC4B5FD.toInt())
+            setPadding(0, 0, 0, (6 * dp).toInt())
+        })
+        val etGeminiKey = EditText(this).apply {
+            hint = "Gemini AI Studio Key (optional, stored locally)"
+            setText(InkSettings.getAiGeminiKey(this@MainActivity))
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF64748B.toInt())
+            textSize = 12.5f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val etWorkerUrl = EditText(this).apply {
+            hint = "Cloudflare Worker URL (optional free failover proxy)"
+            setText(InkSettings.getAiWorkerUrl(this@MainActivity))
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF64748B.toInt())
+            textSize = 12.5f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val btnSaveAi = TextView(this).apply {
+            text = "Save AI Settings"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(0xFF060B14.toInt())
+            background = GradientDrawable().apply {
+                setColor(0xFFA78BFA.toInt())
+                cornerRadius = 12 * dp
+            }
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() }
+            setOnClickListener {
+                InkSettings.setAiGeminiKey(this@MainActivity, etGeminiKey.text?.toString().orEmpty())
+                InkSettings.setAiWorkerUrl(this@MainActivity, etWorkerUrl.text?.toString().orEmpty())
+                Toast.makeText(this@MainActivity, "InkGlass AI settings saved locally", Toast.LENGTH_SHORT).show()
+            }
+        }
+        aiCard.addView(etGeminiKey)
+        aiCard.addView(etWorkerUrl)
+        aiCard.addView(btnSaveAi)
+        root.addView(aiCard)
 
         scroll.addView(root)
         setContentView(scroll)

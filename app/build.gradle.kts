@@ -11,8 +11,8 @@ android {
         applicationId = "com.dualplane.inkglass"
         minSdk = 31
         targetSdk = 36
-        versionCode = 8
-        versionName = "5.0.0"
+        versionCode = 9
+        versionName = "6.0.0"
     }
 
     splits {

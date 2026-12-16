@@ -2,6 +2,7 @@
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -44,7 +45,8 @@ class DualWindowOverlayHost(
     private val stylusSplitCapable: Boolean = false,
     private val onCompositeScreenshotRequest: (() -> Unit)?,
     private val onPassthroughModeChanged: ((passthrough: Boolean, glassPad: Boolean) -> Unit)?,
-    private val onCloseRequested: () -> Unit
+    private val onCloseRequested: () -> Unit,
+    private val onAiCaptureRequest: ((onCaptured: (Bitmap) -> Unit) -> Unit)? = null
 ) {
     private val uiContext: Context = runCatching {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -102,6 +104,10 @@ class DualWindowOverlayHost(
     private val sheets: MutableMap<String, MutableList<InkStroke>> = InkSheetStore.loadSheetsSync(context)
 
     private var captureHudView: LinearLayout? = null
+    private var zoomBoxView: ZoomBoxStripView? = null
+    private var aiSheetView: AiResultSheetView? = null
+    private lateinit var zoomPillBtn: TextView
+    private lateinit var aiPillBtn: TextView
     private var lastCutoutBg: Bitmap? = null
     private val dismissHudRunnable = Runnable { hideCaptureHud() }
 
@@ -362,6 +368,8 @@ class DualWindowOverlayHost(
         saveCurrentPageToMemory()
         InkSheetStore.saveSheetsAsync(uiContext, sheets)
         hideCaptureHud()
+        hideZoomBox()
+        hideAiSheet()
         runCatching { wm.removeViewImmediate(toolbarView) }
         runCatching { wm.removeViewImmediate(canvasContainer) }
         isAttached = false
@@ -909,6 +917,15 @@ class DualWindowOverlayHost(
         row2.addView(nextPageBtn)
         row2.addView(newPageBtn)
 
+        zoomPillBtn = makeMiniPillBtn("ZOOM", 0xFF7DD3FC.toInt(), 0xFF0F172A.toInt(), 0x6638BDF8.toInt()) {
+            toggleZoomBox()
+        }
+        aiPillBtn = makeMiniPillBtn("✦ AI", 0xFFE9D5FF.toInt(), 0xFF1E1B4B.toInt(), 0x88A78BFA.toInt()) {
+            launchCircleToSolveAi()
+        }
+        row2.addView(zoomPillBtn)
+        row2.addView(aiPillBtn)
+
         // Flexible spacer
         row2.addView(View(uiContext).apply {
             layoutParams = LinearLayout.LayoutParams((8 * dp).toInt(), 1)
@@ -1441,4 +1458,100 @@ class DualWindowOverlayHost(
             lastCutoutBg = null
         }
     }
+
+    // --- InkGlass v6.0.0: Mobile STEM Zoom-Box + Free-Tier Circle-to-Solve AI ---
+
+    fun toggleZoomBox() {
+        if (zoomBoxView != null) {
+            hideZoomBox()
+            return
+        }
+        if (isPassthrough) setCanvasTouchable(true)
+        if (canvasView.inkHidden) setInkHidden(false)
+        val zb = ZoomBoxStripView(
+            context = uiContext,
+            canvasView = canvasView,
+            onTargetChanged = { rect -> canvasView.zoomTargetRect = rect },
+            onClose = { hideZoomBox() }
+        )
+        val b = wm.currentWindowMetrics.bounds
+        zb.initializeForCanvas(b.width(), b.height())
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        }
+        runCatching {
+            wm.addView(zb, lp)
+            zoomBoxView = zb
+        }
+    }
+
+    fun hideZoomBox() {
+        canvasView.zoomTargetRect = null
+        zoomBoxView?.let { v ->
+            runCatching { wm.removeViewImmediate(v) }
+            zoomBoxView = null
+        }
+    }
+
+    fun renderInkOnlyBitmap(): Bitmap {
+        val w = canvasView.width.coerceAtLeast(720)
+        val h = canvasView.height.coerceAtLeast(1280)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(0xFF0B1220.toInt())
+        canvasView.renderStrokesToCanvas(c, canvasView.getStrokesSnapshot())
+        return bmp
+    }
+
+    fun launchCircleToSolveAi() {
+        hideAiSheet()
+        setPopoverVisible(false)
+        val showSheet: (Bitmap) -> Unit = { bmp ->
+            val sheet = AiResultSheetView(
+                context = uiContext,
+                capturedBitmap = bmp,
+                onClose = { hideAiSheet() }
+            )
+            val b = wm.currentWindowMetrics.bounds
+            val lp = WindowManager.LayoutParams(
+                (b.width() * 0.92f).toInt().coerceAtMost((440 * dp).toInt()),
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                windowType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = (22 * dp).toInt()
+            }
+            runCatching {
+                wm.addView(sheet, lp)
+                aiSheetView = sheet
+            }
+        }
+        val cap = onAiCaptureRequest
+        if (cap != null) {
+            cap.invoke(showSheet)
+        } else {
+            showSheet(renderInkOnlyBitmap())
+        }
+    }
+
+    fun hideAiSheet() {
+        aiSheetView?.let { v ->
+            v.dispose()
+            runCatching { wm.removeViewImmediate(v) }
+            aiSheetView = null
+        }
+    }
+
 }

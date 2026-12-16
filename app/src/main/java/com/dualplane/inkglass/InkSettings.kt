@@ -1,0 +1,66 @@
+package com.dualplane.inkglass
+
+import android.content.Context
+
+/**
+ * Lightweight SharedPreferences store for InkGlass v6.0.0 triggers & free-tier AI configuration.
+ * All credentials remain strictly local on-device.
+ */
+object InkSettings {
+    private const val PREFS = "inkglass_v6_prefs"
+
+    private const val KEY_VOL_CHORD = "vol_chord_enabled"
+    private const val KEY_SPEN_DETACH = "spen_detach_enabled"
+    private const val KEY_STYLUS_HOVER_WAKE = "stylus_hover_wake_enabled"
+    private const val KEY_AI_WORKER_URL = "ai_worker_url"
+    private const val KEY_AI_GEMINI_KEY = "ai_gemini_key"
+    private const val KEY_AI_TTS_AUTO = "ai_tts_auto"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun isVolChordEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_VOL_CHORD, true)
+
+    fun setVolChordEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_VOL_CHORD, enabled).apply()
+    }
+
+    fun isSpenDetachEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SPEN_DETACH, true)
+
+    fun setSpenDetachEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SPEN_DETACH, enabled).apply()
+    }
+
+    fun isStylusHoverWakeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_STYLUS_HOVER_WAKE, false)
+
+    fun setStylusHoverWakeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_STYLUS_HOVER_WAKE, enabled).apply()
+    }
+
+    fun getAiWorkerUrl(context: Context): String =
+        prefs(context).getString(KEY_AI_WORKER_URL, "")?.trim().orEmpty()
+
+    fun setAiWorkerUrl(context: Context, url: String) {
+        prefs(context).edit().putString(KEY_AI_WORKER_URL, url.trim()).apply()
+    }
+
+    fun getAiGeminiKey(context: Context): String =
+        prefs(context).getString(KEY_AI_GEMINI_KEY, "")?.trim().orEmpty()
+
+    fun setAiGeminiKey(context: Context, key: String) {
+        prefs(context).edit().putString(KEY_AI_GEMINI_KEY, key.trim()).apply()
+    }
+
+    fun isAiTtsAutoEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AI_TTS_AUTO, true)
+
+    fun setAiTtsAutoEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AI_TTS_AUTO, enabled).apply()
+    }
+
+    fun hasAiConfigured(context: Context): Boolean =
+        getAiWorkerUrl(context).isNotBlank() || getAiGeminiKey(context).isNotBlank()
+}

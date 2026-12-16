@@ -1,38 +1,81 @@
-﻿package com.dualplane.inkglass.overlay
+package com.dualplane.inkglass.overlay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.PixelFormat
+import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import com.dualplane.inkglass.InkSettings
 import com.dualplane.inkglass.export.ExportResult
 import com.dualplane.inkglass.export.InkExporter
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * Optional AccessibilityService (InkGlass v4.0.0) unlocking:
+ * Optional AccessibilityService (InkGlass v6.0.0) unlocking:
  * 1. Android 14-17 simultaneous S Pen writing + finger passthrough via setMotionEventSources(SOURCE_STYLUS)
  * 2. Trusted TYPE_ACCESSIBILITY_OVERLAY (no 0.8f opacity cap for frosted glass)
- * 3. Zero-dialog composite screenshots via takeScreenshot() + Native In-Overlay Capture HUD
- * 4. App-Pinned Per-App Vector Sheets via lightweight foreground package tracking
+ * 3. Zero-dialog composite screenshots via takeScreenshot() + Native Capture HUD + Circle-to-Solve AI
+ * 4. Zero-Clutter Hardware Triggers (ZERO floating buttons when inactive):
+ *    - Simultaneous Vol Up + Vol Down quick chord (<140ms) with transparent single-tap volume replay
+ *    - Samsung S-Pen detach/insert broadcast (com.samsung.pen.INSERT, RECEIVER_EXPORTED)
+ *    - Optional 16x16dp invisible corner TOOL_TYPE_STYLUS hover-wake on Tab S9 FE+
  */
 class InkAccessibilityService : AccessibilityService() {
 
     enum class BindState { BOUND, ENABLED_NOT_BOUND, DISABLED }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var host: DualWindowOverlayHost? = null
     private var stylusCapturedByToolbar = false
     private var lastForegroundPkg: String? = null
+
+    // Simultaneous Vol Up + Vol Down quick chord state (<140ms window)
+    private var volUpDownMs = 0L
+    private var volDownDownMs = 0L
+    private var chordConsumed = false
+    private var pendingReplayKey = 0
+    private var pendingReplayRunnable: Runnable? = null
+
+    // Optional 16x16dp invisible stylus hover-wake corner
+    private var hoverCornerView: View? = null
+    private var lastHoverWakeMs = 0L
+
+    private val spenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != "com.samsung.pen.INSERT") return
+            if (!InkSettings.isSpenDetachEnabled(this@InkAccessibilityService)) return
+            val penInserted = intent.getBooleanExtra("penInsert", true)
+            mainHandler.post {
+                if (!penInserted && host == null) {
+                    showOverlay(glassPad = false)
+                } else if (penInserted && host != null) {
+                    hideOverlay()
+                }
+            }
+        }
+    }
+    private var spenReceiverRegistered = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -46,9 +89,144 @@ class InkAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        registerSpenReceiver()
+        syncStylusHoverCorner()
         instance = this
         isRunning = true
         notifyBindListeners()
+        OverlayTileService.requestSync(this)
+    }
+
+    private fun registerSpenReceiver() {
+        if (spenReceiverRegistered) return
+        val filter = IntentFilter("com.samsung.pen.INSERT")
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(spenReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(spenReceiver, filter)
+            }
+            spenReceiverRegistered = true
+        }
+    }
+
+    fun syncStylusHoverCorner() {
+        val shouldAttach = hasHardwareStylus() && InkSettings.isStylusHoverWakeEnabled(this) && host == null
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        if (shouldAttach && hoverCornerView == null) {
+            val dp = resources.displayMetrics.density
+            val sizePx = (18 * dp).toInt()
+            val v = View(this).apply {
+                setOnHoverListener { _, ev ->
+                    val isStylus = ev.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+                    if (isStylus && ev.actionMasked == MotionEvent.ACTION_HOVER_ENTER) {
+                        val now = SystemClock.uptimeMillis()
+                        if (now - lastHoverWakeMs > 1200L) {
+                            lastHoverWakeMs = now
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            showOverlay(glassPad = false)
+                        }
+                        true
+                    } else false
+                }
+            }
+            val lp = WindowManager.LayoutParams(
+                sizePx,
+                sizePx,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                y = (42 * dp).toInt()
+            }
+            runCatching {
+                wm.addView(v, lp)
+                hoverCornerView = v
+            }
+        } else if (!shouldAttach && hoverCornerView != null) {
+            runCatching { wm.removeViewImmediate(hoverCornerView) }
+            hoverCornerView = null
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.onKeyEvent(event)
+        }
+        if (!InkSettings.isVolChordEnabled(this)) {
+            return super.onKeyEvent(event)
+        }
+
+        val now = SystemClock.uptimeMillis()
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount > 0) {
+                    // Long-hold single volume button: cancel pending chord and let normal volume adjust
+                    cancelPendingReplay()
+                    replayVolumeStep(code)
+                    return true
+                }
+                if (code == KeyEvent.KEYCODE_VOLUME_UP) volUpDownMs = now else volDownDownMs = now
+                val otherMs = if (code == KeyEvent.KEYCODE_VOLUME_UP) volDownDownMs else volUpDownMs
+                if (otherMs > 0L && kotlin.math.abs(now - otherMs) <= VOL_CHORD_WINDOW_MS) {
+                    chordConsumed = true
+                    cancelPendingReplay()
+                    volUpDownMs = 0L
+                    volDownDownMs = 0L
+                    mainHandler.post { toggleOverlay(glassPad = false) }
+                    return true
+                }
+                // Wait briefly (145ms) for the second key; if not pressed, replay normal volume step cleanly
+                chordConsumed = false
+                scheduleReplay(code)
+                return true
+            }
+            KeyEvent.ACTION_UP -> {
+                if (code == KeyEvent.KEYCODE_VOLUME_UP) volUpDownMs = 0L else volDownDownMs = 0L
+                if (chordConsumed) {
+                    if (volUpDownMs == 0L && volDownDownMs == 0L) chordConsumed = false
+                    return true
+                }
+                if (pendingReplayKey == code) {
+                    cancelPendingReplay()
+                    replayVolumeStep(code)
+                }
+                return true
+            }
+        }
+        return super.onKeyEvent(event)
+    }
+
+    private fun scheduleReplay(keyCode: Int) {
+        cancelPendingReplay()
+        pendingReplayKey = keyCode
+        val r = Runnable {
+            if (!chordConsumed && pendingReplayKey == keyCode) {
+                pendingReplayKey = 0
+                replayVolumeStep(keyCode)
+            }
+        }
+        pendingReplayRunnable = r
+        mainHandler.postDelayed(r, VOL_CHORD_WINDOW_MS + 10L)
+    }
+
+    private fun cancelPendingReplay() {
+        pendingReplayRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingReplayRunnable = null
+        pendingReplayKey = 0
+    }
+
+    private fun replayVolumeStep(keyCode: Int) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val dir = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        runCatching {
+            am.adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -65,10 +243,20 @@ class InkAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         hideOverlay()
+        cleanupTriggers()
         isRunning = false
         instance = null
         notifyBindListeners()
+        OverlayTileService.requestSync(this)
         return super.onUnbind(intent)
+    }
+
+    fun toggleOverlay(glassPad: Boolean = false) {
+        if (host != null) {
+            hideOverlay()
+        } else {
+            showOverlay(glassPad = glassPad)
+        }
     }
 
     fun showOverlay(glassPad: Boolean) {
@@ -83,6 +271,7 @@ class InkAccessibilityService : AccessibilityService() {
             windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             stylusSplitCapable = stylusSplitCapable,
             onCompositeScreenshotRequest = { captureCompositeScreenshot() },
+            onAiCaptureRequest = { onCaptured -> captureCompositeBitmapForAi(onCaptured) },
             onPassthroughModeChanged = { passthrough, inGlassPad ->
                 updateStylusInterception(enableStylusSplit = passthrough && !inGlassPad && stylusSplitCapable)
             },
@@ -95,6 +284,8 @@ class InkAccessibilityService : AccessibilityService() {
                 h.setCanvasTouchable(false)
             }
         }
+        syncStylusHoverCorner()
+        OverlayTileService.requestSync(this)
     }
 
     fun hideOverlay() {
@@ -103,6 +294,8 @@ class InkAccessibilityService : AccessibilityService() {
         host?.detach()
         host = null
         isOverlayVisible = false
+        syncStylusHoverCorner()
+        OverlayTileService.requestSync(this)
     }
 
     private fun hasHardwareStylus(): Boolean {
@@ -166,6 +359,40 @@ class InkAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun captureCompositeBitmapForAi(onCaptured: (Bitmap) -> Unit) {
+        val h = host ?: return
+        h.hideCaptureHud()
+        h.toolbarView.visibility = View.INVISIBLE
+        h.canvasContainer.visibility = View.INVISIBLE
+        h.toolbarView.postDelayed({
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val softCopy = runCatching {
+                        screenshot.hardwareBuffer.use { hb ->
+                            val hwBmp = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                            hwBmp?.copy(Bitmap.Config.ARGB_8888, true).also { hwBmp?.recycle() }
+                        }
+                    }.getOrNull()
+                    h.canvasContainer.visibility = View.VISIBLE
+                    h.toolbarView.visibility = View.VISIBLE
+                    if (softCopy != null) {
+                        val c = Canvas(softCopy)
+                        h.canvasView.renderStrokesToCanvas(c, h.canvasView.getStrokesSnapshot())
+                        onCaptured(softCopy)
+                    } else {
+                        onCaptured(h.renderInkOnlyBitmap())
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    h.canvasContainer.visibility = View.VISIBLE
+                    h.toolbarView.visibility = View.VISIBLE
+                    onCaptured(h.renderInkOnlyBitmap())
+                }
+            })
+        }, 65L)
+    }
+
     private fun captureCompositeScreenshot() {
         val h = host ?: return
         h.hideCaptureHud()
@@ -184,7 +411,6 @@ class InkAccessibilityService : AccessibilityService() {
                     h.toolbarView.visibility = View.VISIBLE
                     if (softCopy != null) {
                         h.canvasView.triggerShutterFlash()
-                        // Keep a clean background copy for optional 1-tap Cropped Shot from HUD
                         val cutoutBg = runCatching { softCopy.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
                         InkExporter.exportCompositeAsync(this@InkAccessibilityService, softCopy, h.canvasView, copyToClipboard = true) { result ->
                             h.showCaptureHud(result, cutoutBg)
@@ -209,15 +435,32 @@ class InkAccessibilityService : AccessibilityService() {
         }, 65L)
     }
 
+    private fun cleanupTriggers() {
+        cancelPendingReplay()
+        if (spenReceiverRegistered) {
+            runCatching { unregisterReceiver(spenReceiver) }
+            spenReceiverRegistered = false
+        }
+        hoverCornerView?.let { v ->
+            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            runCatching { wm?.removeViewImmediate(v) }
+            hoverCornerView = null
+        }
+    }
+
     override fun onDestroy() {
         hideOverlay()
+        cleanupTriggers()
         isRunning = false
         instance = null
         notifyBindListeners()
+        OverlayTileService.requestSync(this)
         super.onDestroy()
     }
 
     companion object {
+        private const val VOL_CHORD_WINDOW_MS = 140L
+
         @Volatile var isRunning: Boolean = false
         @Volatile var isOverlayVisible: Boolean = false
         @Volatile var instance: InkAccessibilityService? = null

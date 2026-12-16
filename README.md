@@ -1,40 +1,41 @@
 # InkGlass
 
-A fast, zero-bloat screen ink overlay for Android 12-17. Built natively in Kotlin and Android Views with hardware-accelerated Canvas. No Compose bloat, no Flutter runtime, and 0% idle CPU when closed.
+A fast, zero-bloat screen ink overlay for Android 12-17. Built natively in Kotlin and Android Views with hardware-accelerated Canvas. No Compose bloat, no Flutter runtime, zero floating buttons when closed, and 0% idle CPU.
 
 It runs over any app without hijacking `MediaProjection`, so Samsung Screen Recorder keeps working fine alongside it.
 
 [![Android](https://img.shields.io/badge/Android-12--17-34D399?style=flat-square&logo=android)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Native%20Views-38BDF8?style=flat-square&logo=kotlin)](https://kotlinlang.org)
-[![APK](https://img.shields.io/badge/Release%20APK-%3C500%20KB-A78BFA?style=flat-square)](#)
+[![APK](https://img.shields.io/badge/Release%20APK-%3C600%20KB-A78BFA?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-60A5FA?style=flat-square)](LICENSE)
 
-## What makes it actually useful (v5.0.0)
+## What makes it actually useful (v6.0.0)
 
-### Multi-page background sheets
-When a page fills up while you are writing over a PDF, browser, or problem set, hit `+ PAGE` on the dock. Your current page stays saved in the background as editable vectors and you get a fresh page right away. Flip back with `<` and `>` anytime to review or keep writing on earlier pages. Long-press Save (or hit `PDF ALL` in the popover) to export every non-blank page into one multi-page PDF.
+### Zero-clutter hardware wake (0 floating buttons when closed)
+No annoying floating orb sitting on your screen when you are not writing:
+- **Vol Up + Vol Down quick chord (<140ms):** Press both volume buttons together to open or hide InkGlass anywhere. Regular single volume taps replay cleanly.
+- **Headless `Toggle InkGlass` shortcut (`Theme.NoDisplay`):** Map Samsung Side Key double-press, Good Lock One Hand Operation+, RegiStar Back-Tap, or Pentastic (`Hold S-Pen Button + Double-Tap`) to `Toggle InkGlass` for instant zero-flicker wake.
+- **Quick Settings Tile:** Active toggleable tile that collapses the One UI shade automatically on tap.
+- **S-Pen Native Pack:** Auto-opens on S-Pen detach (`com.samsung.pen.INSERT`) and supports an optional invisible corner stylus hover-wake zone on EMR tablets.
 
-### 1-tap Hide Ink + Scroll passthrough
-Tap the Eye icon right on the top row of the dock to hide all writing immediately. While hidden, touch automatically passes through to the app underneath so you can scroll or read cleanly. Tap Eye again and your page comes right back in your previous mode.
+### Mobile STEM auto-advancing Zoom-Box
+Writing dense math or physics derivations with a finger on a phone screen usually looks huge and messy. Tap `ZOOM` on Row 2 to dock a 3x magnifier writing strip at the bottom. Write comfortably inside it and InkGlass projects crisp, scaled vectors onto the target box above—auto-advancing right when you pass 72% width (keeping a 25% left anchor) with a 1-tap `↵ Line` carriage return. Android 13+ `MotionEvent.FLAG_CANCELED` hardware palm rejection drops accidental palm smudges automatically.
 
-Need to scroll while keeping your writing visible? Tap the `DRAW` / `SCROLL` / `S PEN` pill on Row 1. On S Pen tablets (Android 14-17), finger scrolling and S Pen writing work at the same time via `AccessibilityServiceInfo.setMotionEventSources(SOURCE_STYLUS)`.
+### Free-tier Circle-to-Solve AI (stateless HTTP/2 SSE, zero WebSockets)
+Circle an equation, diagram, or handwritten step and tap `✦ AI` on Row 2. InkGlass captures the screen plus your ink and streams a step-by-step answer (`Solve`, `Explain`, `Check`, `OCR`) with readable Unicode math and optional sentence-chunked Android `TextToSpeech` voice readout.
+- Paste a free Gemini AI Studio key in InkGlass Setup (auto-cascades `gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-2.5-flash`), **or**
+- Deploy the included `worker/inkglass-ai-worker.js` to Cloudflare Workers for a free-tier failover proxy (`@cf/google/gemma-4-26b-a4b-it`). All keys stay strictly on-device.
 
-### Drag-anywhere dock
-Grab anywhere on the floating dock and drag it out of the way (>10dp threshold, never fights with size/opacity sliders). Tap the Orb button to collapse the dock into a small edge-snapped bubble, and long-press the orb to toggle Draw/Scroll without even expanding it.
-
-### Save that actually works (and never saves blanks)
-- **Tap Save (green icon on Row 1):** Takes a composite screenshot of the screen plus your ink via `AccessibilityService.takeScreenshot()` and pops up a native in-overlay HUD with a thumbnail plus 1-tap `SHARE`, `OPEN`, and `CROP` buttons.
-- **Long-press Save:** Exports all non-empty notebook pages into a single multi-page PDF in `Documents/InkGlass`.
-- **Blank guard:** Transparent PNG, Tight Cutout, SVG, and PDF exports refuse to save empty canvases and tell you straight up if the page is blank.
+### Multi-page background sheets & 1-tap Hide Ink
+- **Multi-page notebook (`< P1/N >` + `+ PAGE`):** Keep filled pages saved in the background as editable vectors, flip back anytime, and long-press Save (or tap `PDF ALL`) to export every non-blank page into one multi-page PDF.
+- **Row-1 Eye toggle:** Hide all writing instantly with automatic touch passthrough so you can scroll or read underneath, then tap Eye again to bring your writing right back.
+- **Drag-anywhere dock:** Drag >10dp anywhere on the dock (outside sliders) to move it smoothly, or collapse to an edge-snapped orb while active.
+- **Save that never saves blanks:** 1-tap composite screenshot via `AccessibilityService.takeScreenshot()` + native Capture HUD (`SHARE`, `OPEN`, `CROP`), plus strict blank-canvas guards on PNG/Cutout/SVG/PDF exports.
 
 ### Extra tools in the Color Dot popover
 - **Liquid-Ink Pen & 45-deg Fountain Nib:** Catmull-Rom filled ribbons with 1-Euro smoothing and motion prediction.
-- **Auto-Straight Highlighter & Live Vector Arrow:** Horizontal highlights snap straight automatically. Hold-to-snap also locks lines, circles, and rectangles.
-- **Spotlight Dimmer:** Drag a box to dim everything outside it.
-- **Privacy Redact Bar:** Solid dark hatched bar that bakes into exported screenshots to hide secrets or personal info.
-- **Numbered Step Callouts:** Tap to drop `1`, `2`, `3` badges, or drag to pull out a leader arrow.
-- **Vanishing Ink (2.6s):** Strokes fade out automatically for demos and screen recordings.
-- **App-Pin:** Keep separate multi-page notebooks per foreground app instead of one global notebook.
+- **Auto-Straight Highlighter & Live Vector Arrow:** Horizontal highlights snap straight automatically; hold-to-snap locks lines, circles, and rectangles.
+- **Spotlight Dimmer, Privacy Redact Bar, Numbered Step Callouts, 2.6s Vanishing Ink, and App-Pin** per-app notebooks.
 
 ## Build and install
 
