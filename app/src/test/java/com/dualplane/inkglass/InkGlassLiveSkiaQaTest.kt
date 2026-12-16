@@ -1,4 +1,4 @@
-package com.dualplane.inkglass
+﻿package com.dualplane.inkglass
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -233,7 +233,7 @@ class InkGlassLiveSkiaQaTest {
         c.drawText("Underlying App (PDF / Browser / Notes)", 64f, 315f, bgPaint)
         bgPaint.color = Color.parseColor("#94A3B8")
         bgPaint.textSize = 20f
-        c.drawText("Real Android Skia Render — InkGlass v3.0.0", 64f, 355f, bgPaint)
+        c.drawText("Real Android Skia Render â€” InkGlass v3.0.0", 64f, 355f, bgPaint)
 
         host.canvasContainer.draw(c)
 
@@ -254,5 +254,47 @@ class InkGlassLiveSkiaQaTest {
             FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) }
         }
         bmp.recycle()
+    }
+
+    @Test
+    fun v4CutoutBoundsAndSheetStoreRoundTrip() {
+        val strokes = listOf(
+            com.dualplane.inkglass.ink.InkStroke(
+                brush = BrushType.SPOTLIGHT,
+                color = 0xFF38BDF8.toInt(),
+                baseWidth = 6f,
+                points = listOf(com.dualplane.inkglass.ink.StrokePoint(100f, 120f, 1f, 0L)),
+                snapped = SnappedGeometry.SpotlightRect(100f, 120f, 420f, 340f)
+            ),
+            com.dualplane.inkglass.ink.InkStroke(
+                brush = BrushType.REDACT,
+                color = 0xFFF43F5E.toInt(),
+                baseWidth = 6f,
+                points = listOf(com.dualplane.inkglass.ink.StrokePoint(50f, 50f, 1f, 0L)),
+                snapped = SnappedGeometry.RedactRect(50f, 50f, 260f, 95f)
+            ),
+            com.dualplane.inkglass.ink.InkStroke(
+                brush = BrushType.CALLOUT,
+                color = 0xFFA78BFA.toInt(),
+                baseWidth = 8f,
+                points = listOf(com.dualplane.inkglass.ink.StrokePoint(300f, 400f, 1f, 0L)),
+                snapped = SnappedGeometry.CalloutBadge(300f, 400f, 1, 380f, 460f, true)
+            )
+        )
+        val bounds = com.dualplane.inkglass.export.InkExporter.computeTightBounds(strokes, 1080, 2340, paddingPx = 20f)
+        assertTrue("Tight cutout bounds should not be null", bounds != null)
+        assertTrue("Left/right bounds valid", bounds!!.left <= 50f && bounds.right >= 420f)
+        assertTrue("Top/bottom bounds valid", bounds.top <= 50f && bounds.bottom >= 460f)
+
+        val raw = com.dualplane.inkglass.ink.InkSheetStore.serializeSheets(mapOf("com.example.reader" to strokes))
+        val restored = com.dualplane.inkglass.ink.InkSheetStore.deserializeSheets(raw)
+        assertEquals(1, restored.size)
+        val list = restored["com.example.reader"]!!
+        assertEquals(3, list.size)
+        assertTrue(list[0].snapped is SnappedGeometry.SpotlightRect)
+        assertTrue(list[1].snapped is SnappedGeometry.RedactRect)
+        val badge = list[2].snapped as SnappedGeometry.CalloutBadge
+        assertEquals(1, badge.number)
+        assertTrue(badge.hasLeader)
     }
 }

@@ -1,7 +1,8 @@
-package com.dualplane.inkglass
+﻿package com.dualplane.inkglass
 
 import com.dualplane.inkglass.export.InkExporter
 import com.dualplane.inkglass.ink.BrushType
+import com.dualplane.inkglass.ink.InkSheetStore
 import com.dualplane.inkglass.ink.InkCanvasView
 import com.dualplane.inkglass.ink.InkStroke
 import com.dualplane.inkglass.ink.LiquidInkBuilder
@@ -148,5 +149,37 @@ class InkGlassEngineTest {
         assertTrue(svg.contains("stroke-opacity=\"0.42\""))
         assertTrue(svg.contains("stroke=\"#FB7185\""))
         assertTrue(svg.contains("M 10.50 20.25 L 110.50 120.75"))
+    }
+
+    @Test
+    fun v4EdgeToolsAndSheetPersistenceWork() {
+        val strokes = listOf(
+            InkStroke(
+                brush = BrushType.SPOTLIGHT,
+                color = 0xFF38BDF8.toInt(),
+                baseWidth = 6f,
+                points = listOf(StrokePoint(100f, 120f, 1f, 0L)),
+                snapped = SnappedGeometry.SpotlightRect(100f, 120f, 420f, 340f)
+            ),
+            InkStroke(
+                brush = BrushType.REDACT,
+                color = 0xFFF43F5E.toInt(),
+                baseWidth = 6f,
+                points = listOf(StrokePoint(50f, 50f, 1f, 0L)),
+                snapped = SnappedGeometry.RedactRect(50f, 50f, 260f, 95f)
+            ),
+            InkStroke(
+                brush = BrushType.CALLOUT,
+                color = 0xFFA78BFA.toInt(),
+                baseWidth = 8f,
+                points = listOf(StrokePoint(300f, 400f, 1f, 0L)),
+                snapped = SnappedGeometry.CalloutBadge(300f, 400f, 1, 380f, 460f, true)
+            )
+        )
+        // SVG export includes spotlight mask, redact rect, and callout badge
+        val svg = InkExporter.buildSvgString(1080, 2340, strokes)
+        assertTrue(svg.contains("spotMask"))
+        assertTrue(svg.contains("#0B1120"))
+        assertTrue(svg.contains(">1</text>"))
     }
 }

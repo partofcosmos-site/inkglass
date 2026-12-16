@@ -1,4 +1,4 @@
-package com.dualplane.inkglass.overlay
+﻿package com.dualplane.inkglass.overlay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -15,31 +15,27 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
-import android.widget.Toast
+import com.dualplane.inkglass.export.ExportResult
 import com.dualplane.inkglass.export.InkExporter
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * Optional AccessibilityService (InkGlass v3.0.0) unlocking:
+ * Optional AccessibilityService (InkGlass v4.0.0) unlocking:
  * 1. Android 14-17 simultaneous S Pen writing + finger passthrough via setMotionEventSources(SOURCE_STYLUS)
  * 2. Trusted TYPE_ACCESSIBILITY_OVERLAY (no 0.8f opacity cap for frosted glass)
- * 3. Zero-dialog composite screenshots via takeScreenshot() (coexists 100% with Samsung Screen Recorder)
- * 4. Tri-state bind detection (BOUND / ENABLED_NOT_BOUND / DISABLED) with live listeners
+ * 3. Zero-dialog composite screenshots via takeScreenshot() + Native In-Overlay Capture HUD
+ * 4. App-Pinned Per-App Vector Sheets via lightweight foreground package tracking
  */
 class InkAccessibilityService : AccessibilityService() {
 
-    enum class BindState {
-        BOUND,
-        ENABLED_NOT_BOUND,
-        DISABLED
-    }
+    enum class BindState { BOUND, ENABLED_NOT_BOUND, DISABLED }
 
     private var host: DualWindowOverlayHost? = null
     private var stylusCapturedByToolbar = false
+    private var lastForegroundPkg: String? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        // Normalize motionEventSources to 0 on connect so no stale interception survives a restart
         if (Build.VERSION.SDK_INT >= 34) {
             runCatching {
                 serviceInfo?.let { info ->
@@ -55,7 +51,16 @@ class InkAccessibilityService : AccessibilityService() {
         notifyBindListeners()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
+        if (pkg == packageName || pkg == "com.android.systemui" || pkg.contains("inputmethod")) return
+        if (pkg != lastForegroundPkg) {
+            lastForegroundPkg = pkg
+            host?.onForegroundAppChanged(pkg)
+        }
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -71,7 +76,6 @@ class InkAccessibilityService : AccessibilityService() {
             hideOverlay()
             return
         }
-        // Prevent dual-overlay stacking if fallback InkOverlayService was running
         runCatching { stopService(Intent(this, InkOverlayService::class.java)) }
         val stylusSplitCapable = Build.VERSION.SDK_INT >= 34 && hasHardwareStylus()
         host = DualWindowOverlayHost(
@@ -85,9 +89,8 @@ class InkAccessibilityService : AccessibilityService() {
             onCloseRequested = { hideOverlay() }
         ).also { h ->
             h.attach(glassPad)
+            lastForegroundPkg?.let { h.onForegroundAppChanged(it) }
             isOverlayVisible = true
-            // Auto-enable simultaneous S Pen + finger scroll ONLY on hardware-stylus devices (e.g., Tab S9 FE+)
-            // in Full-Screen mode, keeping Galaxy M56 (finger-only) immediately drawable on launch.
             if (!glassPad && stylusSplitCapable) {
                 h.setCanvasTouchable(false)
             }
@@ -119,85 +122,87 @@ class InkAccessibilityService : AccessibilityService() {
             }
             return
         }
-        // Try EMR + Bluetooth S Pen first; fall back cleanly to SOURCE_STYLUS alone if OEM rejects combined mask
-        val primaryMask = InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_BLUETOOTH_STYLUS
-        info.motionEventSources = primaryMask
-        val ok = runCatching { serviceInfo = info }.isSuccess
-        if (!ok) {
-            info.motionEventSources = InputDevice.SOURCE_STYLUS
-            runCatching { serviceInfo = info }
+        val sources = InputDevice.SOURCE_STYLUS
+        if (info.motionEventSources != sources) {
+            info.motionEventSources = sources
+            val applied = runCatching { serviceInfo = info; true }.getOrDefault(false)
+            if (!applied) {
+                host?.setCanvasTouchable(true)
+            }
         }
     }
 
     override fun onMotionEvent(event: MotionEvent) {
         val h = host ?: return
-        // Strict guard: only intercept stylus events; never hijack finger touches
-        if (!event.isFromSource(InputDevice.SOURCE_STYLUS) &&
-            !event.isFromSource(InputDevice.SOURCE_BLUETOOTH_STYLUS)
-        ) {
-            return
-        }
+        if (!h.isPassthrough || h.isGlassPad) return
+        val isStylus = event.isFromSource(InputDevice.SOURCE_STYLUS) ||
+            event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_STYLUS ||
+            event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_ERASER
+        if (!isStylus) return
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 stylusCapturedByToolbar = h.isPointInsideToolbar(event.rawX, event.rawY)
+                if (stylusCapturedByToolbar) h.dispatchStylusToToolbar(event)
+                else h.canvasView.handleInkMotionEvent(event, localCoords = false)
             }
-            MotionEvent.ACTION_HOVER_ENTER,
-            MotionEvent.ACTION_HOVER_MOVE,
-            MotionEvent.ACTION_HOVER_EXIT -> {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (stylusCapturedByToolbar) {
+                    h.dispatchStylusToToolbar(event)
+                    stylusCapturedByToolbar = false
+                } else {
+                    h.canvasView.handleInkMotionEvent(event, localCoords = false)
+                }
+            }
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT -> {
                 if (h.isPointInsideToolbar(event.rawX, event.rawY)) {
                     h.dispatchStylusHoverToToolbar(event)
                 }
-                return
+            }
+            else -> {
+                if (stylusCapturedByToolbar) h.dispatchStylusToToolbar(event)
+                else h.canvasView.handleInkMotionEvent(event, localCoords = false)
             }
         }
-
-        if (stylusCapturedByToolbar) {
-            h.dispatchStylusToToolbar(event)
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                stylusCapturedByToolbar = false
-            }
-            return
-        }
-
-        h.canvasView.handleInkMotionEvent(event, localCoords = false)
     }
 
     private fun captureCompositeScreenshot() {
         val h = host ?: return
+        h.hideCaptureHud()
         h.toolbarView.visibility = View.INVISIBLE
         h.canvasContainer.visibility = View.INVISIBLE
         h.toolbarView.postDelayed({
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                override fun onSuccess(result: ScreenshotResult) {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val softCopy = runCatching {
+                        screenshot.hardwareBuffer.use { hb ->
+                            val hwBmp = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                            hwBmp?.copy(Bitmap.Config.ARGB_8888, true).also { hwBmp?.recycle() }
+                        }
+                    }.getOrNull()
                     h.canvasContainer.visibility = View.VISIBLE
                     h.toolbarView.visibility = View.VISIBLE
-                    val hwBuf = result.hardwareBuffer
-                    val hwBmp = Bitmap.wrapHardwareBuffer(hwBuf, result.colorSpace)
-                    val cpuCopy = hwBmp?.copy(Bitmap.Config.ARGB_8888, true)
-                    hwBuf.close()
-                    if (cpuCopy != null) {
-                        InkExporter.exportCompositePngAsync(this@InkAccessibilityService, cpuCopy, h.canvasView) { ok ->
-                            Toast.makeText(
-                                this@InkAccessibilityService,
-                                if (ok) "Composite screenshot saved + copied" else "Composite export failed",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                    if (softCopy != null) {
+                        h.canvasView.triggerShutterFlash()
+                        // Keep a clean background copy for optional 1-tap Cropped Shot from HUD
+                        val cutoutBg = runCatching { softCopy.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                        InkExporter.exportCompositeAsync(this@InkAccessibilityService, softCopy, h.canvasView, copyToClipboard = true) { result ->
+                            h.showCaptureHud(result, cutoutBg)
                         }
                     } else {
-                        Toast.makeText(this@InkAccessibilityService, "Failed to copy screen buffer", Toast.LENGTH_SHORT).show()
+                        h.showCaptureHud(ExportResult(false, "Capture failed", "Could not copy screen buffer", errorMessage = "HardwareBuffer copy null"))
                     }
                 }
 
                 override fun onFailure(errorCode: Int) {
                     h.canvasContainer.visibility = View.VISIBLE
                     h.toolbarView.visibility = View.VISIBLE
-                    InkExporter.exportTransparentPngAsync(this@InkAccessibilityService, h.canvasView) {
-                        Toast.makeText(
-                            this@InkAccessibilityService,
-                            "Screen capture blocked (error $errorCode); saved transparent PNG",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                    h.canvasView.triggerShutterFlash()
+                    InkExporter.exportTransparentPngAsync(this@InkAccessibilityService, h.canvasView, copyToClipboard = true) { res ->
+                        val fallbackRes = if (res.ok) {
+                            res.copy(title = "Saved Transparent PNG", subtitle = "Screen blocked (code $errorCode) ? ${res.subtitle}")
+                        } else res
+                        h.showCaptureHud(fallbackRes)
                     }
                 }
             })
@@ -219,31 +224,36 @@ class InkAccessibilityService : AccessibilityService() {
 
         private val bindListeners = CopyOnWriteArraySet<() -> Unit>()
 
-        fun addBindListener(listener: () -> Unit) {
-            bindListeners.add(listener)
-        }
+        fun addBindListener(listener: () -> Unit) { bindListeners.add(listener) }
+        fun removeBindListener(listener: () -> Unit) { bindListeners.remove(listener) }
+        private fun notifyBindListeners() { bindListeners.forEach { runCatching { it.invoke() } } }
 
-        fun removeBindListener(listener: () -> Unit) {
-            bindListeners.remove(listener)
-        }
+        fun getBindState(context: Context): BindState {
+            if (isRunning && instance != null) return BindState.BOUND
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            val expectedFlat = ComponentName(context, InkAccessibilityService::class.java).flattenToString()
+            val expectedShort = ComponentName(context, InkAccessibilityService::class.java).flattenToShortString()
+            val boundInManager = runCatching {
+                am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    ?.any { it.id == expectedFlat || it.id == expectedShort || it.resolveInfo?.serviceInfo?.name == InkAccessibilityService::class.java.name }
+                    ?: false
+            }.getOrDefault(false)
+            if (boundInManager) return BindState.BOUND
 
-        private fun notifyBindListeners() {
-            for (l in bindListeners) {
-                runCatching { l.invoke() }
+            val enabledSetting = runCatching {
+                Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            }.getOrNull().orEmpty()
+            val enabledInSettings = enabledSetting.split(':').any { token ->
+                token.equals(expectedFlat, ignoreCase = true) ||
+                    token.equals(expectedShort, ignoreCase = true) ||
+                    token.endsWith("/.${InkAccessibilityService::class.java.simpleName}", ignoreCase = true)
             }
+            return if (enabledInSettings) BindState.ENABLED_NOT_BOUND else BindState.DISABLED
         }
 
-        /**
-         * Authoritative tri-state Accessibility check across:
-         * 1. Live in-process bound instance
-         * 2. AccessibilityManager.getEnabledAccessibilityServiceList()
-         * 3. Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES exact ComponentName match
-         */
         fun queryBindState(context: Context): BindState {
             if (instance != null && isRunning) return BindState.BOUND
-
             val expected = ComponentName(context.packageName, InkAccessibilityService::class.java.name)
-
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
             val enabledInManager = runCatching {
                 am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
@@ -252,7 +262,6 @@ class InkAccessibilityService : AccessibilityService() {
                         si != null && si.packageName == expected.packageName && si.name == expected.className
                     } == true
             }.getOrDefault(false)
-
             val enabledInSettings = runCatching {
                 val raw = Settings.Secure.getString(
                     context.contentResolver,
@@ -263,12 +272,7 @@ class InkAccessibilityService : AccessibilityService() {
                     cn != null && cn.packageName == expected.packageName && cn.className == expected.className
                 }
             }.getOrDefault(false)
-
-            return if (enabledInManager || enabledInSettings) {
-                BindState.ENABLED_NOT_BOUND
-            } else {
-                BindState.DISABLED
-            }
+            return if (enabledInManager || enabledInSettings) BindState.ENABLED_NOT_BOUND else BindState.DISABLED
         }
     }
 }

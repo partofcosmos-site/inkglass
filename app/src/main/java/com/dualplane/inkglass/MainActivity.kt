@@ -21,7 +21,7 @@ import com.dualplane.inkglass.overlay.InkAccessibilityService
 import com.dualplane.inkglass.overlay.InkOverlayService
 
 /**
- * InkGlass v3.0.0 — Obsidian Liquid-Glass Control Center.
+ * InkGlass v4.0.0 — Obsidian Liquid-Glass Control Center.
  * Features live tri-state Accessibility binding detection (BOUND / REBINDING / DISABLED),
  * AccessibilityStateChangeListener + service bind listeners, and instant 1-tap launch.
  */

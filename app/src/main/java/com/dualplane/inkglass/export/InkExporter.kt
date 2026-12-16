@@ -4,16 +4,20 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.dualplane.inkglass.ink.BrushType
 import com.dualplane.inkglass.ink.InkCanvasView
 import com.dualplane.inkglass.ink.InkStroke
 import com.dualplane.inkglass.ink.SnappedGeometry
@@ -23,26 +27,58 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 
-/**
- * Zero-MediaProjection asynchronous export pipeline (InkGlass v3.0.0):
- * 1. Strokes-only transparent PNG (MediaStore + Clipboard, works on FLAG_SECURE & during Screen Recorder)
- * 2. Scalable Vector SVG (with opacity & crisp Arrow/Circle/Rect geometry) & PDF
- * 3. Composite Screenshot (clean underlying HardwareBuffer Bitmap + single-pass vector ink)
- */
+data class ExportResult(
+    val ok: Boolean,
+    val title: String,
+    val subtitle: String,
+    val contentUri: Uri? = null,
+    val mimeType: String = "image/png",
+    val thumbnail: Bitmap? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val errorMessage: String? = null
+)
+
 object InkExporter {
-
-    private val ioExecutor by lazy { Executors.newSingleThreadExecutor() }
+    private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private fun timestamp(): String =
         SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 
+    fun computeTightBounds(strokes: List<InkStroke>, canvasW: Int, canvasH: Int, paddingPx: Float = 28f): RectF? {
+        if (strokes.isEmpty()) return null
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        for (s in strokes) {
+            val b = s.bounds
+            if (b.isEmpty) continue
+            if (b.left < minX) minX = b.left
+            if (b.top < minY) minY = b.top
+            if (b.right > maxX) maxX = b.right
+            if (b.bottom > maxY) maxY = b.bottom
+        }
+        if (minX == Float.MAX_VALUE) return null
+        val l = max(0f, floor(minX - paddingPx))
+        val t = max(0f, floor(minY - paddingPx))
+        val r = min(canvasW.toFloat(), ceil(maxX + paddingPx))
+        val b = min(canvasH.toFloat(), ceil(maxY + paddingPx))
+        if (r - l < 8f || b - t < 8f) return null
+        return RectF(l, t, r, b)
+    }
+
     fun exportTransparentPngAsync(
         context: Context,
         canvasView: InkCanvasView,
         copyToClipboard: Boolean = true,
-        onComplete: ((Boolean) -> Unit)? = null
+        onComplete: ((ExportResult) -> Unit)? = null
     ) {
         val appCtx = context.applicationContext
         val w = canvasView.width.coerceAtLeast(1)
@@ -50,61 +86,175 @@ object InkExporter {
         val snapshot = canvasView.getStrokesSnapshot()
 
         ioExecutor.execute {
-            val ok = runCatching {
+            val result = runCatching {
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val c = Canvas(bmp)
                 c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                 canvasView.renderStrokesToCanvas(c, snapshot)
-
-                val name = "InkGlass_Transparent_${timestamp()}.png"
-                saveBitmapToGallery(appCtx, bmp, name)
-                if (copyToClipboard) copyBitmapToClipboard(appCtx, bmp, name)
+                val fileName = "InkGlass_Transparent_${timestamp()}.png"
+                val uri = saveBitmapToGallery(appCtx, bmp, fileName)
+                val copied = if (copyToClipboard) runCatching { copyBitmapToClipboard(appCtx, bmp, fileName); true }.getOrDefault(false) else false
+                val thumb = makeThumbnail(bmp)
                 bmp.recycle()
-            }.isSuccess
-            mainHandler.post { onComplete?.invoke(ok) }
+                ExportResult(
+                    ok = true,
+                    title = "Saved Transparent PNG",
+                    subtitle = "${w}x${h}${if (copied) " ? Copied" else ""} ? Pictures/InkGlass",
+                    contentUri = uri,
+                    mimeType = "image/png",
+                    thumbnail = thumb,
+                    width = w,
+                    height = h
+                )
+            }.getOrElse { err ->
+                ExportResult(false, "Save failed", err.message ?: "Unknown error", errorMessage = err.message)
+            }
+            mainHandler.post { onComplete?.invoke(result) }
         }
     }
 
-    fun exportCompositePngAsync(
+    fun exportTightCutoutPngAsync(
         context: Context,
-        mutableBackground: Bitmap,
         canvasView: InkCanvasView,
-        onComplete: ((Boolean) -> Unit)? = null
+        backgroundBitmap: Bitmap? = null,
+        copyToClipboard: Boolean = true,
+        onComplete: ((ExportResult) -> Unit)? = null
     ) {
         val appCtx = context.applicationContext
-        val loc = IntArray(2)
-        canvasView.getLocationOnScreen(loc)
+        val w = canvasView.width.coerceAtLeast(1)
+        val h = canvasView.height.coerceAtLeast(1)
         val snapshot = canvasView.getStrokesSnapshot()
+        val bgCopy = backgroundBitmap?.let { runCatching { it.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() }
 
         ioExecutor.execute {
-            val ok = runCatching {
-                val c = Canvas(mutableBackground)
+            val result = runCatching {
+                val crop = computeTightBounds(snapshot, w, h, paddingPx = 32f)
+                    ?: error("Draw at least one stroke to export a tight cutout")
+                val cw = (crop.width()).toInt().coerceAtLeast(8)
+                val ch = (crop.height()).toInt().coerceAtLeast(8)
+                val outBmp = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
+                val c = Canvas(outBmp)
+                if (bgCopy != null) {
+                    val srcRect = android.graphics.Rect(
+                        crop.left.toInt().coerceIn(0, bgCopy.width - 1),
+                        crop.top.toInt().coerceIn(0, bgCopy.height - 1),
+                        crop.right.toInt().coerceIn(1, bgCopy.width),
+                        crop.bottom.toInt().coerceIn(1, bgCopy.height)
+                    )
+                    val dstRect = android.graphics.Rect(0, 0, cw, ch)
+                    c.drawBitmap(bgCopy, srcRect, dstRect, null)
+                } else {
+                    c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                }
                 c.save()
-                c.translate(loc[0].toFloat(), loc[1].toFloat())
+                c.translate(-crop.left, -crop.top)
                 canvasView.renderStrokesToCanvas(c, snapshot)
                 c.restore()
+                bgCopy?.recycle()
 
-                val name = "InkGlass_Composite_${timestamp()}.png"
-                saveBitmapToGallery(appCtx, mutableBackground, name)
-                copyBitmapToClipboard(appCtx, mutableBackground, name)
-                mutableBackground.recycle()
-            }.isSuccess
-            mainHandler.post { onComplete?.invoke(ok) }
+                val label = if (bgCopy != null) "CutoutShot" else "Cutout"
+                val fileName = "InkGlass_${label}_${timestamp()}.png"
+                val uri = saveBitmapToGallery(appCtx, outBmp, fileName)
+                val copied = if (copyToClipboard) runCatching { copyBitmapToClipboard(appCtx, outBmp, fileName); true }.getOrDefault(false) else false
+                val thumb = makeThumbnail(outBmp)
+                outBmp.recycle()
+                ExportResult(
+                    ok = true,
+                    title = if (bgCopy != null) "Saved Cropped Shot" else "Saved Ink Cutout",
+                    subtitle = "${cw}x${ch}${if (copied) " ? Copied" else ""} ? Pictures/InkGlass",
+                    contentUri = uri,
+                    mimeType = "image/png",
+                    thumbnail = thumb,
+                    width = cw,
+                    height = ch
+                )
+            }.getOrElse { err ->
+                bgCopy?.recycle()
+                ExportResult(false, "Cutout failed", err.message ?: "Draw strokes first", errorMessage = err.message)
+            }
+            mainHandler.post { onComplete?.invoke(result) }
         }
     }
 
-    fun buildSvgString(w: Int, h: Int, strokes: List<InkStroke>): String {
-        val sb = StringBuilder(4096)
-        sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $h\">\n")
+    fun exportCompositeAsync(
+        context: Context,
+        backgroundBitmap: Bitmap,
+        canvasView: InkCanvasView,
+        copyToClipboard: Boolean = true,
+        onComplete: ((ExportResult) -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        val snapshot = canvasView.getStrokesSnapshot()
+        val w = backgroundBitmap.width
+        val h = backgroundBitmap.height
+
+        ioExecutor.execute {
+            val result = runCatching {
+                val c = Canvas(backgroundBitmap)
+                canvasView.renderStrokesToCanvas(c, snapshot)
+                val fileName = "InkGlass_Composite_${timestamp()}.png"
+                val uri = saveBitmapToGallery(appCtx, backgroundBitmap, fileName)
+                val copied = if (copyToClipboard) runCatching { copyBitmapToClipboard(appCtx, backgroundBitmap, fileName); true }.getOrDefault(false) else false
+                val thumb = makeThumbnail(backgroundBitmap)
+                backgroundBitmap.recycle()
+                ExportResult(
+                    ok = true,
+                    title = "Saved Composite Shot",
+                    subtitle = "${w}x${h}${if (copied) " ? Copied" else ""} ? Pictures/InkGlass",
+                    contentUri = uri,
+                    mimeType = "image/png",
+                    thumbnail = thumb,
+                    width = w,
+                    height = h
+                )
+            }.getOrElse { err ->
+                runCatching { backgroundBitmap.recycle() }
+                ExportResult(false, "Composite save failed", err.message ?: "Unknown error", errorMessage = err.message)
+            }
+            mainHandler.post { onComplete?.invoke(result) }
+        }
+    }
+
+    fun buildSvgString(width: Int, height: Int, strokes: List<InkStroke>): String {
+        val sb = StringBuilder()
+        sb.append(
+            """<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height">"""
+        ).append('\n')
+
+        val spotlights = strokes.mapNotNull { it.snapped as? SnappedGeometry.SpotlightRect }
+        if (spotlights.isNotEmpty()) {
+            sb.append("""  <defs><mask id="spotMask"><rect width="$width" height="$height" fill="white"/>""")
+            for (sp in spotlights) {
+                sb.append(
+                    String.format(
+                        Locale.US,
+                        """<rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="14" fill="black"/>""",
+                        sp.left, sp.top, sp.right - sp.left, sp.bottom - sp.top
+                    )
+                )
+            }
+            sb.append("""</mask></defs>""").append('\n')
+            sb.append("""  <rect width="$width" height="$height" fill="#050810" fill-opacity="0.68" mask="url(#spotMask)"/>""").append('\n')
+        }
+
         for (s in strokes) {
             val hex = String.format(Locale.US, "#%06X", 0xFFFFFF and s.color)
-            val opacity = String.format(Locale.US, "%.2f", s.opacity.coerceIn(0.05f, 1.0f))
+            val opacity = s.opacity.coerceIn(0.05f, 1.0f)
             when (val g = s.snapped) {
+                is SnappedGeometry.Line -> {
+                    sb.append(
+                        String.format(
+                            Locale.US,
+                            """  <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" stroke="%s" stroke-opacity="%.2f" stroke-width="%.2f" stroke-linecap="round"/>%n""",
+                            g.x1, g.y1, g.x2, g.y2, hex, opacity, s.baseWidth
+                        )
+                    )
+                }
                 is SnappedGeometry.Arrow -> {
                     sb.append(
                         String.format(
                             Locale.US,
-                            "  <path fill=\"none\" stroke=\"%s\" stroke-opacity=\"%s\" stroke-width=\"%.2f\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M %.2f %.2f L %.2f %.2f M %.2f %.2f L %.2f %.2f L %.2f %.2f\" />\n",
+                            """  <g stroke="%s" stroke-opacity="%.2f" stroke-width="%.2f" stroke-linecap="round" stroke-linejoin="round" fill="none"><line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f"/><polyline points="%.2f,%.2f %.2f,%.2f %.2f,%.2f"/></g>%n""",
                             hex, opacity, s.baseWidth,
                             g.x1, g.y1, g.x2, g.y2,
                             g.wing1X, g.wing1Y, g.x2, g.y2, g.wing2X, g.wing2Y
@@ -115,8 +265,8 @@ object InkExporter {
                     sb.append(
                         String.format(
                             Locale.US,
-                            "  <circle fill=\"none\" stroke=\"%s\" stroke-opacity=\"%s\" stroke-width=\"%.2f\" cx=\"%.2f\" cy=\"%.2f\" r=\"%.2f\" />\n",
-                            hex, opacity, s.baseWidth, g.cx, g.cy, g.radius
+                            """  <circle cx="%.2f" cy="%.2f" r="%.2f" fill="none" stroke="%s" stroke-opacity="%.2f" stroke-width="%.2f"/>%n""",
+                            g.cx, g.cy, g.radius, hex, opacity, s.baseWidth
                         )
                     )
                 }
@@ -124,19 +274,63 @@ object InkExporter {
                     sb.append(
                         String.format(
                             Locale.US,
-                            "  <rect fill=\"none\" stroke=\"%s\" stroke-opacity=\"%s\" stroke-width=\"%.2f\" x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\" />\n",
-                            hex, opacity, s.baseWidth, g.left, g.top, g.right - g.left, g.bottom - g.top
+                            """  <rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" fill="none" stroke="%s" stroke-opacity="%.2f" stroke-width="%.2f"/>%n""",
+                            g.left, g.top, g.right - g.left, g.bottom - g.top, hex, opacity, s.baseWidth
                         )
                     )
                 }
-                else -> {
-                    if (s.points.size < 2) continue
-                    sb.append("  <path fill=\"none\" stroke=\"$hex\" stroke-opacity=\"$opacity\" stroke-width=\"${s.baseWidth}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"")
-                    sb.append(String.format(Locale.US, "M %.2f %.2f", s.points[0].x, s.points[0].y))
-                    for (i in 1 until s.points.size) {
-                        sb.append(String.format(Locale.US, " L %.2f %.2f", s.points[i].x, s.points[i].y))
+                is SnappedGeometry.SpotlightRect -> {
+                    sb.append(
+                        String.format(
+                            Locale.US,
+                            """  <rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="14" fill="none" stroke="#38BDF8" stroke-width="3"/>%n""",
+                            g.left, g.top, g.right - g.left, g.bottom - g.top
+                        )
+                    )
+                }
+                is SnappedGeometry.RedactRect -> {
+                    sb.append(
+                        String.format(
+                            Locale.US,
+                            """  <rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="8" fill="#0B1120" stroke="#334155" stroke-width="2"/>%n""",
+                            g.left, g.top, g.right - g.left, g.bottom - g.top
+                        )
+                    )
+                }
+                is SnappedGeometry.CalloutBadge -> {
+                    if (g.hasLeader) {
+                        sb.append(
+                            String.format(
+                                Locale.US,
+                                """  <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" stroke="%s" stroke-width="4" stroke-linecap="round"/>%n""",
+                                g.cx, g.cy, g.targetX, g.targetY, hex
+                            )
+                        )
                     }
-                    sb.append("\" />\n")
+                    sb.append(
+                        String.format(
+                            Locale.US,
+                            """  <circle cx="%.2f" cy="%.2f" r="24" fill="%s" stroke="#FFFFFF" stroke-width="3"/><text x="%.2f" y="%.2f" fill="#040812" font-size="22" font-weight="bold" text-anchor="middle" dominant-baseline="central">%d</text>%n""",
+                            g.cx, g.cy, hex, g.cx, g.cy, g.number
+                        )
+                    )
+                }
+                null -> {
+                    if (s.points.isEmpty()) continue
+                    val d = StringBuilder()
+                    val p0 = s.points[0]
+                    d.append(String.format(Locale.US, "M %.2f %.2f", p0.x, p0.y))
+                    for (i in 1 until s.points.size) {
+                        val p = s.points[i]
+                        d.append(String.format(Locale.US, " L %.2f %.2f", p.x, p.y))
+                    }
+                    sb.append(
+                        String.format(
+                            Locale.US,
+                            """  <path d="%s" fill="none" stroke="%s" stroke-opacity="%.2f" stroke-width="%.2f" stroke-linecap="round" stroke-linejoin="round"/>%n""",
+                            d.toString(), hex, opacity, s.baseWidth
+                        )
+                    )
                 }
             }
         }
@@ -147,16 +341,16 @@ object InkExporter {
     fun exportSvgAsync(
         context: Context,
         canvasView: InkCanvasView,
-        onComplete: ((Boolean) -> Unit)? = null
+        onComplete: ((ExportResult) -> Unit)? = null
     ) {
         val appCtx = context.applicationContext
         val w = canvasView.width.coerceAtLeast(1)
         val h = canvasView.height.coerceAtLeast(1)
-        val strokes = canvasView.getStrokesSnapshot()
+        val snapshot = canvasView.getStrokesSnapshot()
 
         ioExecutor.execute {
-            val ok = runCatching {
-                val svg = buildSvgString(w, h, strokes)
+            val result = runCatching {
+                val svg = buildSvgString(w, h, snapshot)
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, "InkGlass_${timestamp()}.svg")
                     put(MediaStore.Downloads.MIME_TYPE, "image/svg+xml")
@@ -165,19 +359,22 @@ object InkExporter {
                 }
                 val resolver = appCtx.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("MediaStore insert failed")
-                resolver.openOutputStream(uri)?.use { it.write(svg.toByteArray(Charsets.UTF_8)) }
+                resolver.openOutputStream(uri)?.use { it.write(svg.toByteArray(Charsets.UTF_8)) } ?: error("OutputStream null")
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-            }.isSuccess
-            mainHandler.post { onComplete?.invoke(ok) }
+                ExportResult(true, "Saved Vector SVG", "Downloads/InkGlass ? ${snapshot.size} strokes", uri, "image/svg+xml", null, w, h)
+            }.getOrElse { err ->
+                ExportResult(false, "SVG export failed", err.message ?: "Unknown error", errorMessage = err.message)
+            }
+            mainHandler.post { onComplete?.invoke(result) }
         }
     }
 
     fun exportPdfAsync(
         context: Context,
         canvasView: InkCanvasView,
-        onComplete: ((Boolean) -> Unit)? = null
+        onComplete: ((ExportResult) -> Unit)? = null
     ) {
         val appCtx = context.applicationContext
         val w = canvasView.width.coerceAtLeast(1)
@@ -185,7 +382,7 @@ object InkExporter {
         val snapshot = canvasView.getStrokesSnapshot()
 
         ioExecutor.execute {
-            val ok = runCatching {
+            val result = runCatching {
                 val pdf = PdfDocument()
                 val page = pdf.startPage(PdfDocument.PageInfo.Builder(w, h, 1).create())
                 canvasView.renderStrokesToCanvas(page.canvas, snapshot)
@@ -199,17 +396,52 @@ object InkExporter {
                 }
                 val resolver = appCtx.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("MediaStore insert failed")
-                resolver.openOutputStream(uri)?.use { pdf.writeTo(it) }
+                resolver.openOutputStream(uri)?.use { pdf.writeTo(it) } ?: error("OutputStream null")
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
                 pdf.close()
-            }.isSuccess
-            mainHandler.post { onComplete?.invoke(ok) }
+                ExportResult(true, "Saved Vector PDF", "Downloads/InkGlass ? ${w}x${h}", uri, "application/pdf", null, w, h)
+            }.getOrElse { err ->
+                ExportResult(false, "PDF export failed", err.message ?: "Unknown error", errorMessage = err.message)
+            }
+            mainHandler.post { onComplete?.invoke(result) }
         }
     }
 
-    private fun saveBitmapToGallery(context: Context, bmp: Bitmap, fileName: String) {
+    fun shareUri(context: Context, uri: Uri, mimeType: String = "image/png") {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "Share InkGlass").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        }
+    }
+
+    fun openUri(context: Context, uri: Uri, mimeType: String = "image/png") {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    private fun makeThumbnail(bmp: Bitmap): Bitmap? = runCatching {
+        val maxDim = 160
+        val scale = min(maxDim.toFloat() / bmp.width.coerceAtLeast(1), maxDim.toFloat() / bmp.height.coerceAtLeast(1)).coerceAtMost(1f)
+        val tw = (bmp.width * scale).toInt().coerceAtLeast(1)
+        val th = (bmp.height * scale).toInt().coerceAtLeast(1)
+        Bitmap.createScaledBitmap(bmp, tw, th, true)
+    }.getOrNull()
+
+    private fun saveBitmapToGallery(context: Context, bmp: Bitmap, fileName: String): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -217,16 +449,21 @@ object InkExporter {
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: error("MediaStore gallery insert returned null")
         try {
-            resolver.openOutputStream(uri)?.use { out ->
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            val out = resolver.openOutputStream(uri) ?: error("Could not open gallery output stream")
+            out.use {
+                if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) {
+                    error("PNG compression failed")
+                }
             }
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
+            return uri
         } catch (t: Throwable) {
-            resolver.delete(uri, null, null)
+            runCatching { resolver.delete(uri, null, null) }
             throw t
         }
     }
@@ -238,9 +475,11 @@ object InkExporter {
         FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         mainHandler.post {
-            val clip = ClipData.newUri(context.contentResolver, "InkGlass", uri)
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(clip)
+            runCatching {
+                val clip = ClipData.newUri(context.contentResolver, "InkGlass", uri)
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(clip)
+            }
         }
     }
 }

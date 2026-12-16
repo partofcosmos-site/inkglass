@@ -43,6 +43,12 @@ class IconChipView(
         CLEAR_TRASH,
         EXPAND_MORE,
         COLLAPSE_ORB,
+        SPOTLIGHT,
+        REDACT,
+        CALLOUT,
+        FADE_INK,
+        APP_PIN,
+        CUTOUT_CROP,
         CLOSE_X
     }
 
@@ -299,6 +305,56 @@ class IconChipView(
             IconType.COLLAPSE_ORB -> {
                 canvas.drawCircle(cx, cy, 5.2f * dp, strokePaint)
                 canvas.drawCircle(cx, cy, 2.0f * dp, fillPaint)
+            }
+            IconType.SPOTLIGHT -> {
+                // Cinema focus frame with glowing center dot
+                val b = r * 0.72f
+                val k = r * 0.34f
+                canvas.drawLine(cx - b, cy - b, cx - b + k, cy - b, strokePaint)
+                canvas.drawLine(cx - b, cy - b, cx - b, cy - b + k, strokePaint)
+                canvas.drawLine(cx + b, cy - b, cx + b - k, cy - b, strokePaint)
+                canvas.drawLine(cx + b, cy - b, cx + b, cy - b + k, strokePaint)
+                canvas.drawLine(cx - b, cy + b, cx - b + k, cy + b, strokePaint)
+                canvas.drawLine(cx - b, cy + b, cx - b, cy + b - k, strokePaint)
+                canvas.drawLine(cx + b, cy + b, cx + b - k, cy + b, strokePaint)
+                canvas.drawLine(cx + b, cy + b, cx + b, cy + b - k, strokePaint)
+                canvas.drawCircle(cx, cy, r * 0.24f, fillPaint)
+            }
+            IconType.REDACT -> {
+                // Diagonal-hatched privacy redaction bar
+                val rw = r * 0.78f; val rh = r * 0.48f
+                canvas.drawRoundRect(cx - rw, cy - rh, cx + rw, cy + rh, 3f * dp, 3f * dp, strokePaint)
+                canvas.drawLine(cx - rw * 0.55f, cy + rh, cx - rw * 0.05f, cy - rh, strokePaint)
+                canvas.drawLine(cx + rw * 0.05f, cy + rh, cx + rw * 0.55f, cy - rh, strokePaint)
+            }
+            IconType.CALLOUT -> {
+                // Numbered step badge "1"
+                canvas.drawCircle(cx, cy, r * 0.68f, strokePaint)
+                canvas.drawLine(cx, cy - r * 0.32f, cx, cy + r * 0.34f, strokePaint)
+                canvas.drawLine(cx - r * 0.18f, cy - r * 0.16f, cx, cy - r * 0.32f, strokePaint)
+            }
+            IconType.FADE_INK -> {
+                // 3-step dissolving trail dots
+                val oldA = fillPaint.alpha
+                canvas.drawCircle(cx + r * 0.45f, cy - r * 0.25f, r * 0.24f, fillPaint)
+                fillPaint.alpha = (oldA * 0.55f).toInt()
+                canvas.drawCircle(cx, cy, r * 0.20f, fillPaint)
+                fillPaint.alpha = (oldA * 0.28f).toInt()
+                canvas.drawCircle(cx - r * 0.45f, cy + r * 0.25f, r * 0.16f, fillPaint)
+                fillPaint.alpha = oldA
+            }
+            IconType.APP_PIN -> {
+                // Pin / anchor icon for per-app ink sheets
+                canvas.drawCircle(cx, cy - r * 0.26f, r * 0.34f, strokePaint)
+                canvas.drawLine(cx, cy + r * 0.08f, cx, cy + r * 0.72f, strokePaint)
+            }
+            IconType.CUTOUT_CROP -> {
+                // Tight crop frame
+                val b = r * 0.56f
+                canvas.drawLine(cx - b, cy - r * 0.78f, cx - b, cy + b, strokePaint)
+                canvas.drawLine(cx - r * 0.78f, cy + b, cx + r * 0.78f, cy + b, strokePaint)
+                canvas.drawLine(cx - r * 0.78f, cy - b, cx + b, cy - b, strokePaint)
+                canvas.drawLine(cx + b, cy - b, cx + b, cy + r * 0.78f, strokePaint)
             }
             IconType.CLOSE_X -> {
                 val d = u * 0.56f

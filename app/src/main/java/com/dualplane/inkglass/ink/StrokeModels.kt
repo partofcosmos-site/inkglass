@@ -2,7 +2,7 @@ package com.dualplane.inkglass.ink
 
 import android.graphics.Path
 import android.graphics.RectF
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 enum class BrushType {
     PEN,
@@ -10,6 +10,9 @@ enum class BrushType {
     HIGHLIGHTER,
     ARROW,
     LASER,
+    SPOTLIGHT,
+    REDACT,
+    CALLOUT,
     ERASER
 }
 
@@ -17,17 +20,12 @@ data class StrokePoint(
     val x: Float,
     val y: Float,
     val pressure: Float,
-    val timestampNs: Long
+    val timestampNs: Long,
+    val velocityPxPerSec: Float = 0f
 )
 
 sealed class SnappedGeometry {
-    data class Line(
-        val x1: Float,
-        val y1: Float,
-        val x2: Float,
-        val y2: Float
-    ) : SnappedGeometry()
-
+    data class Line(val x1: Float, val y1: Float, val x2: Float, val y2: Float) : SnappedGeometry()
     data class Arrow(
         val x1: Float,
         val y1: Float,
@@ -38,39 +36,39 @@ sealed class SnappedGeometry {
         val wing2X: Float,
         val wing2Y: Float
     ) : SnappedGeometry()
-
-    data class Circle(
+    data class Circle(val cx: Float, val cy: Float, val radius: Float) : SnappedGeometry()
+    data class Rectangle(val left: Float, val top: Float, val right: Float, val bottom: Float) : SnappedGeometry()
+    data class SpotlightRect(val left: Float, val top: Float, val right: Float, val bottom: Float) : SnappedGeometry()
+    data class RedactRect(val left: Float, val top: Float, val right: Float, val bottom: Float) : SnappedGeometry()
+    data class CalloutBadge(
         val cx: Float,
         val cy: Float,
-        val radius: Float
-    ) : SnappedGeometry()
-
-    data class Rectangle(
-        val left: Float,
-        val top: Float,
-        val right: Float,
-        val bottom: Float
+        val number: Int,
+        val targetX: Float = cx,
+        val targetY: Float = cy,
+        val hasLeader: Boolean = false
     ) : SnappedGeometry()
 }
 
 data class InkStroke(
-    val id: String = UUID.randomUUID().toString(),
+    val id: Long = nextId.incrementAndGet(),
     val brush: BrushType,
-    val color: Int = 0xFF38BDF8.toInt(),
-    val baseWidth: Float = 7f,
+    val color: Int,
+    val baseWidth: Float,
     val opacity: Float = 1.0f,
     val points: List<StrokePoint>,
     val snapped: SnappedGeometry? = null,
-    val bounds: RectF = computeBounds(points, baseWidth, snapped)
+    val createdAtMs: Long = 0L,
+    val ephemeralFadeMs: Long = 0L,
+    val bounds: RectF = computeBounds(points, snapped, baseWidth * 1.4f + 6f),
+    @Transient val cachedRibbonPath: Path? = null
 ) {
-    /** Lazily cached closed filled ribbon Path (main thread) — eliminates per-frame tessellation. */
-    @Transient
-    var cachedPath: Path? = null
-
-    fun estimatedBytes(): Int = 128 + points.size * 24
+    fun estimatedBytes(): Int = 128 + points.size * 32
 
     companion object {
-        fun computeBounds(pts: List<StrokePoint>, pad: Float, snapped: SnappedGeometry? = null): RectF {
+        private val nextId = AtomicLong(1L)
+
+        fun computeBounds(points: List<StrokePoint>, snapped: SnappedGeometry?, pad: Float): RectF {
             var minX = Float.MAX_VALUE
             var minY = Float.MAX_VALUE
             var maxX = -Float.MAX_VALUE
@@ -81,7 +79,7 @@ data class InkStroke(
                 if (x > maxX) maxX = x
                 if (y > maxY) maxY = y
             }
-            for (p in pts) include(p.x, p.y)
+            for (p in points) include(p.x, p.y)
             when (snapped) {
                 is SnappedGeometry.Line -> {
                     include(snapped.x1, snapped.y1)
@@ -100,6 +98,22 @@ data class InkStroke(
                 is SnappedGeometry.Rectangle -> {
                     include(snapped.left, snapped.top)
                     include(snapped.right, snapped.bottom)
+                }
+                is SnappedGeometry.SpotlightRect -> {
+                    include(snapped.left, snapped.top)
+                    include(snapped.right, snapped.bottom)
+                }
+                is SnappedGeometry.RedactRect -> {
+                    include(snapped.left, snapped.top)
+                    include(snapped.right, snapped.bottom)
+                }
+                is SnappedGeometry.CalloutBadge -> {
+                    val r = 42f
+                    include(snapped.cx - r, snapped.cy - r)
+                    include(snapped.cx + r, snapped.cy + r)
+                    if (snapped.hasLeader) {
+                        include(snapped.targetX, snapped.targetY)
+                    }
                 }
                 null -> Unit
             }

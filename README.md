@@ -2,13 +2,13 @@
 
 [![Android](https://img.shields.io/badge/Android-12%E2%80%9317%20(API%2031%E2%80%9336)-34D399?style=flat-square&logo=android)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-100%25%20Native%20Views-38BDF8?style=flat-square&logo=kotlin)](https://kotlinlang.org)
-[![APK Size](https://img.shields.io/badge/Release%20APK-447%20KB%20(arm64--v8a)-A78BFA?style=flat-square)](#)
+[![APK Size](https://img.shields.io/badge/Release%20APK-%3C500%20KB%20(arm64--v8a)-A78BFA?style=flat-square)](#)
 [![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0%25-FACC15?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-60A5FA?style=flat-square)](LICENSE)
 
-**InkGlass** (`com.dualplane.inkglass`) is an ultra-lightweight, zero-bloat transparent screen-writing and annotation overlay engineered natively in pure Kotlin + Android Views + hardware-accelerated `Canvas` (zero Jetpack Compose or Flutter runtime overhead).
+**InkGlass** (`com.dualplane.inkglass`) is an ultra-lightweight, zero-bloat transparent screen-writing and annotation studio engineered natively in pure Kotlin + Android Views + hardware-accelerated `Canvas` (zero Jetpack Compose or Flutter runtime overhead).
 
-Designed for **Wacom EMR S Pen tablets (Galaxy Tab S9 FE+)** and **120 Hz touch phones (Galaxy M56 5G)** on Android 14–17 / One UI, InkGlass stays 100% compatible with **Samsung Screen Recorder** (zero `MediaProjection` hijacking) and consumes **0% idle CPU** when dismissed.
+Designed for **Wacom EMR S Pen tablets** and **120 Hz touch phones** on Android 14–17 / One UI, InkGlass stays 100% compatible with **Samsung Screen Recorder** (zero `MediaProjection` hijacking) and consumes **0% idle CPU** when dismissed.
 
 ---
 
@@ -16,44 +16,34 @@ Designed for **Wacom EMR S Pen tablets (Galaxy Tab S9 FE+)** and **120 Hz touch 
 
 ```mermaid
 flowchart LR
-    A["Quick Settings Tile / App / Bixby Routine"] --> B["InkAccessibilityService (TYPE_ACCESSIBILITY_OVERLAY)"]
+    A["Quick Settings Tile / App / Routine"] --> B["InkAccessibilityService (TYPE_ACCESSIBILITY_OVERLAY)"]
     A -. "Fallback when A11y disabled" .-> C["InkOverlayService (TYPE_APPLICATION_OVERLAY)"]
     B --> D["DualWindowOverlayHost"]
     C --> D
-    D --> E["Canvas Window (InkCanvasView + LiquidInkBuilder + ShapeSnapper)"]
-    D --> F["Floating Single-Bar Glass Dock + On-Demand Style Popover"]
-    E --> G["InkExporter (Async PNG / Vector SVG / PDF / A11y Composite Screenshot)"]
+    D --> E["Canvas Window (InkCanvasView + LiquidInkBuilder + ShapeSnapper + InkSheetStore)"]
+    D --> F["Single-Bar Glass Dock + Studio Popover + Native Capture HUD"]
+    E --> G["InkExporter (1-Tap Composite Shot / Tight Cutout PNG / Transparent PNG / Vector SVG)"]
 ```
 
 ---
 
-## Key Features (v3.0.0)
+## Key Features (v4.0.0)
 
-### 1. True Liquid-Ink Physics (`LiquidInkBuilder.kt`)
-- **Single-Pass Filled Ribbons:** Centripetal Catmull-Rom spline subdivision (`~3.5px` spacing) with smoothstep entry/exit tapers, semicircular caps, and cached `Paint.Style.FILL` `Path` per stroke — eliminating bead bumps and alpha-joint stacking.
-- **45° Calligraphic Fountain Nib:** Angle-projected nib width modulation for thick downstrokes and crisp hairline upstrokes.
-- **Unbuffered Input + 1-Euro Filter + Motion Prediction:** Hardware `MotionEvent` timestamps feed speed-adaptive 1-Euro smoothing (separate EMR stylus vs. finger presets) paired with `androidx.input.motionprediction.MotionEventPredictor`.
+### 1. Instant 1-Tap Save + Native In-Overlay Capture HUD (`InkExporter.kt`)
+- **Row-1 Emerald Save Button:** Always accessible on the primary dock — tap for a zero-dialog **Composite Screenshot** (or Transparent PNG in fallback mode), or **long-press** for a **Tight Ink Cutout PNG** cropped strictly to your annotations (+32px padding).
+- **Native In-Overlay Capture HUD:** Replaces Android 17 / One UI suppressed toasts with a crisp 140ms shutter flash + floating bottom-center HUD card displaying the live thumbnail, exact dimensions (or explicit error), and 1-tap **SHARE**, **OPEN**, and **CROP** buttons.
 
-### 2. Smart Vector Geometry (`ShapeSnapper.kt`)
-- **Live Vector Arrow (`BrushType.ARROW`)** & **Single-Stroke Arrowhead Hook Snap** (draw a shaft + backward barb to snap into a proportional vector arrow).
-- **Laser-Straight Highlighter:** Automatically locks near-horizontal strokes (±7.5°) to exact mean-Y over text lines, rendered through a non-stacking `SRC_OVER` offscreen layer.
-- **Hold-to-Snap (0.4s dwell):** Axis-locked Straight Lines (±4.5° H/V magnet), 64-vertex centroid Circles, and axis-aligned Rectangles with haptic confirmation.
+### 2. 5 Studio-Grade "Edge" Annotation Tools (`InkCanvasView.kt`, `InkSheetStore.kt`)
+- **Cinema Spotlight Dimmer (`SPOTLIGHT`):** Drag a focus window that smoothly dims the rest of the screen (`DST_OUT` compositing) with a luminous rim.
+- **Privacy Redact Bar (`REDACT`):** Instant opaque obsidian security-hatched blackout bar that bakes directly into saved screenshots to mask secrets, tokens, or PII.
+- **Auto-Incrementing Numbered Step Callouts (`CALLOUT`):** Tap to drop numbered badges (`1`, `2`, `3`…) or drag to attach a vector leader arrow for instant bug reports and walkthroughs.
+- **App-Pinned Per-App Persistent Vector Sheets (`InkSheetStore.kt`):** Automatically saves editable vector strokes across sessions (`ink_sheets_v4.json`, up to 20 sheets) and can bind separate ink layers to each foreground app.
+- **Presenter 2.6s Vanishing Ink:** Toggle fade mode so strokes dissolve smoothly after 2.6 seconds during screen recordings and live demos.
 
-### 3. Seamless Scroll & Simultaneous S Pen Coexistence
-- **Simultaneous S Pen Writing + Finger Scrolling (Android 14–17):** Uses `AccessibilityServiceInfo.setMotionEventSources(SOURCE_STYLUS)` with strict stylus guards so your finger scrolls/taps underlying apps while your S Pen writes directly on top.
-- **1-Tap `DRAW` / `SCROLL` / `S PEN` Pill:** Always visible on Row 1 of the dock for instant finger passthrough on touch-only phones, plus **long-press the Edge-Snap Orb** to toggle Draw/Scroll without expanding the dock.
-- **Live Tri-State Accessibility Binding:** Real-time detection via `AccessibilityManager`, `Settings.Secure`, and live service bind listeners (`BOUND` / `ENABLED_NOT_BOUND` / `DISABLED`).
-
-### 4. Flagship Single-Bar Liquid-Glass Dock (`DualWindowOverlayHost.kt` + `GlassControls.kt`)
-
-| Control | Action |
-| :--- | :--- |
-| **`DRAW` / `SCROLL` / `S PEN` Pill** | Toggle touch passthrough vs. drawing mode in 1 tap |
-| **Color Dot** | Open on-demand Style & Studio Popover (live S-curve preview, 8 swatches, Size `1.5–32px`, Opacity `15–100%`, Laser, Eye, Glass Pad, Blur, Export) — auto-dismisses when drawing starts |
-| **Edge-Snap Orb (`◉`)** | Tap to collapse/expand dock into a 46dp edge-snapped bubble; **long-press** to toggle Draw/Scroll |
-| **PNG / Long-Press PNG** | Tap for transparent PNG (Gallery + Clipboard); long-press for infinite Vector SVG |
-| **SHOT** | Zero-dialog composite screenshot via `AccessibilityService.takeScreenshot()` (Screen Recorder safe) |
-| **`✕` Close** | Tears down overlay windows & stops Choreographer callbacks cleanly (0% idle CPU, keeps A11y bound) |
+### 3. True Liquid-Ink Physics & Smart Vector Geometry
+- **Single-Pass Filled Ribbons (`LiquidInkBuilder.kt`):** Centripetal Catmull-Rom spline subdivision (`~3.5px` spacing) with smoothstep tapers, 45° Fountain nib projection, and cached `Paint.Style.FILL` `Path` per stroke.
+- **Smart Geometry (`ShapeSnapper.kt`):** Live Vector Arrow, single-stroke arrowhead hook snap, laser-straight horizontal Highlighter auto-straightener, and hold-to-snap axis-locked Lines, Circles, and Rectangles.
+- **Simultaneous S Pen + Finger Scroll (Android 14–17):** Uses `AccessibilityServiceInfo.setMotionEventSources(SOURCE_STYLUS)` so your finger scrolls underlying apps while your S Pen writes on top, plus a 1-tap `DRAW` / `SCROLL` / `S PEN` pill and long-press Edge-Snap Orb passthrough toggle.
 
 ---
 
@@ -64,19 +54,20 @@ app/src/main/java/com/dualplane/inkglass/
 ├── MainActivity.kt                  # Obsidian Control Center + live tri-state Accessibility status
 ├── ink/
 │   ├── StrokeModels.kt              # BrushType, StrokePoint, SnappedGeometry, InkStroke, UndoCommand
+│   ├── InkSheetStore.kt             # Zero-dependency JSON persistent per-app vector sheet store
 │   ├── OneEuroFilter.kt             # Speed-adaptive 1-Euro filter (EMR stylus & finger presets)
 │   ├── LiquidInkBuilder.kt          # Filled Catmull-Rom variable-width ribbon tessellator
 │   ├── ShapeSnapper.kt              # Arrow hook, Line axis-lock, Circle, Rectangle, Highlighter straightener
-│   └── InkCanvasView.kt             # Hardware-accelerated vector canvas + thread-safe export renderer
+│   └── InkCanvasView.kt             # Hardware-accelerated vector canvas + Spotlight/Redact/Callout/Fade/Flash
 ├── overlay/
 │   ├── GlassControls.kt             # ScrollDrawPillView, InkSliderView, LiveStrokePreviewView
 │   ├── IconChipView.kt              # DPI-sharp custom Canvas vector icons + spring active lift
-│   ├── DualWindowOverlayHost.kt     # Dual-window split host (Canvas + Single-Bar Liquid-Glass Dock)
-│   ├── InkAccessibilityService.kt   # TYPE_ACCESSIBILITY_OVERLAY + SOURCE_STYLUS split + takeScreenshot
+│   ├── DualWindowOverlayHost.kt     # Dual-window split host + Primary Save + Native Capture HUD + Edge Tools
+│   ├── InkAccessibilityService.kt   # TYPE_ACCESSIBILITY_OVERLAY + SOURCE_STYLUS + Foreground App Pinning
 │   ├── InkOverlayService.kt         # TYPE_APPLICATION_OVERLAY foreground fallback
 │   └── OverlayTileService.kt        # Quick Settings tile launcher
 └── export/
-    └── InkExporter.kt               # Async PNG / Composite / Vector SVG / PDF exporter
+    └── InkExporter.kt               # Async Composite / Tight Cutout / Transparent PNG / Vector SVG + Share/Open
 ```
 
 ---
@@ -89,17 +80,11 @@ Requires **JDK 17** and **Android SDK (API 36, Build Tools 35.0.0)**.
 # Run JVM unit tests + Robolectric Native Skia QA suite
 gradle testDebugUnitTest
 
-# Build minified & resource-shrunk arm64-v8a release APK (~447 KB)
+# Build minified & resource-shrunk arm64-v8a release APK (<500 KB)
 gradle assembleRelease lintVitalRelease
 ```
 
-### One-Shot ADB Deploy (Samsung Galaxy / Android 14–17)
-
-```powershell
-.\deploy_to_phone.ps1
-```
-
-Or manually via ADB:
+### One-Shot ADB Deploy (Android 14–17)
 
 ```bash
 adb install --user 0 -r -g InkGlass-arm64-v8a-release.apk

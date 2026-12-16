@@ -18,7 +18,12 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.graphics.Bitmap
+import android.widget.ImageView
 import android.widget.Toast
+import com.dualplane.inkglass.export.ExportResult
+import com.dualplane.inkglass.ink.InkSheetStore
+import com.dualplane.inkglass.ink.InkStroke
 import com.dualplane.inkglass.export.InkExporter
 import com.dualplane.inkglass.ink.BrushType
 import com.dualplane.inkglass.ink.InkCanvasView
@@ -88,6 +93,13 @@ class DualWindowOverlayHost(
     var popoverOpen = false
         private set
     private var isCollapsedToOrb = false
+    private var appPinEnabled = false
+    private var currentSheetKey: String = InkSheetStore.GLOBAL_SHEET
+    private var currentForegroundPkg: String? = null
+    private val sheets: MutableMap<String, MutableList<InkStroke>> = InkSheetStore.loadSheetsSync(context)
+    private var captureHudView: LinearLayout? = null
+    private var lastCutoutBg: Bitmap? = null
+    private val dismissHudRunnable = Runnable { hideCaptureHud() }
 
     private val palette = intArrayOf(
         0xFF38BDF8.toInt(), // Electric Cyan
@@ -106,6 +118,13 @@ class DualWindowOverlayHost(
     private lateinit var hiChip: IconChipView
     private lateinit var arrowChip: IconChipView
     private lateinit var laserChip: IconChipView
+    private lateinit var spotlightChip: IconChipView
+    private lateinit var redactChip: IconChipView
+    private lateinit var calloutChip: IconChipView
+    private lateinit var fadeChip: IconChipView
+    private lateinit var appPinChip: IconChipView
+    private lateinit var appPinLabel: TextView
+    private lateinit var primarySaveChip: IconChipView
     private lateinit var eraserChip: IconChipView
     private lateinit var colorChip: IconChipView
     private lateinit var undoChip: IconChipView
@@ -165,6 +184,11 @@ class DualWindowOverlayHost(
             }
             toolbarView.animate().alpha(if (drawing) 0.16f else 0.98f).setDuration(110).start()
         }
+        // Restore persisted strokes for current sheet
+        sheets[currentSheetKey]?.let { if (it.isNotEmpty()) canvasView.loadSheetStrokes(it) }
+        canvasView.onStrokesMutated = {
+            sheets[currentSheetKey] = canvasView.getStrokesSnapshot().toMutableList()
+        }
         canvasView.onHistoryChanged = { canUndo, canRedo, _ ->
             undoChip.isToolEnabled = canUndo
             redoChip.isToolEnabled = canRedo
@@ -183,6 +207,9 @@ class DualWindowOverlayHost(
 
     fun detach() {
         if (!isAttached) return
+        sheets[currentSheetKey] = canvasView.getStrokesSnapshot().toMutableList()
+        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        hideCaptureHud()
         runCatching { wm.removeViewImmediate(toolbarView) }
         runCatching { wm.removeViewImmediate(canvasContainer) }
         isAttached = false
@@ -285,6 +312,9 @@ class DualWindowOverlayHost(
         hiChip.isToolActive = (b == BrushType.HIGHLIGHTER)
         arrowChip.isToolActive = (b == BrushType.ARROW)
         laserChip.isToolActive = (b == BrushType.LASER)
+        if (::spotlightChip.isInitialized) spotlightChip.isToolActive = (b == BrushType.SPOTLIGHT)
+        if (::redactChip.isInitialized) redactChip.isToolActive = (b == BrushType.REDACT)
+        if (::calloutChip.isInitialized) calloutChip.isToolActive = (b == BrushType.CALLOUT)
         eraserChip.isToolActive = (b == BrushType.ERASER)
         colorChip.tintColor = canvasView.activeColor
         colorChip.invalidate()
@@ -546,10 +576,9 @@ class DualWindowOverlayHost(
         }
         row1.addView(penChip)
 
-        fountainChip = IconChipView(uiContext, IconChipView.IconType.FOUNTAIN, chipDp = chipSizeDp).apply {
-            setOnClickListener { selectBrush(BrushType.FOUNTAIN) }
+        fountainChip = IconChipView(uiContext, IconChipView.IconType.FOUNTAIN, chipDp = 31f).apply {
+            setOnClickListener { selectBrush(BrushType.FOUNTAIN); setPopoverVisible(false) }
         }
-        row1.addView(fountainChip)
 
         hiChip = IconChipView(uiContext, IconChipView.IconType.HIGHLIGHTER, 0xFFFACC15.toInt(), 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.HIGHLIGHTER) }
@@ -575,6 +604,16 @@ class DualWindowOverlayHost(
             setOnClickListener { canvasView.undo() }
         }
         row1.addView(undoChip)
+
+        primarySaveChip = IconChipView(uiContext, IconChipView.IconType.COMPOSITE_SHOT, 0xFF34D399.toInt(), 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
+            setOnClickListener { triggerPrimarySave() }
+            setOnLongClickListener {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                triggerTightCutout(null)
+                true
+            }
+        }
+        row1.addView(primarySaveChip)
 
         val orbBtn = IconChipView(uiContext, IconChipView.IconType.COLLAPSE_ORB, 0xFF38BDF8.toInt(), chipDp = chipSizeDp - 1f).apply {
             setOnClickListener { toggleCollapseToOrb(true) }
@@ -706,21 +745,16 @@ class DualWindowOverlayHost(
 
         val pngChip = IconChipView(uiContext, IconChipView.IconType.EXPORT_PNG, 0xFF38BDF8.toInt(), chipDp = 31f).apply {
             setOnClickListener {
-                InkExporter.exportTransparentPngAsync(uiContext, canvasView, copyToClipboard = true) { ok ->
-                    Toast.makeText(
-                        uiContext,
-                        if (ok) "Transparent PNG saved + copied" else "PNG export failed",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                setPopoverVisible(false)
+                canvasView.triggerShutterFlash()
+                InkExporter.exportTransparentPngAsync(uiContext, canvasView, copyToClipboard = true) { res ->
+                    showCaptureHud(res)
                 }
             }
             setOnLongClickListener {
-                InkExporter.exportSvgAsync(uiContext, canvasView) { ok ->
-                    Toast.makeText(
-                        uiContext,
-                        if (ok) "Vector SVG saved to Downloads/InkGlass" else "SVG export failed",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                setPopoverVisible(false)
+                InkExporter.exportSvgAsync(uiContext, canvasView) { res ->
+                    showCaptureHud(res)
                 }
                 true
             }
@@ -729,18 +763,15 @@ class DualWindowOverlayHost(
 
         val shotChip = IconChipView(uiContext, IconChipView.IconType.COMPOSITE_SHOT, 0xFF34D399.toInt(), chipDp = 31f).apply {
             setOnClickListener {
-                if (onCompositeScreenshotRequest != null) {
-                    setPopoverVisible(false)
-                    onCompositeScreenshotRequest.invoke()
-                } else {
-                    InkExporter.exportTransparentPngAsync(uiContext, canvasView, copyToClipboard = true) {
-                        Toast.makeText(
-                            uiContext,
-                            "Enable InkGlass Accessibility for composite shot (saved transparent PNG)",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                setPopoverVisible(false)
+                triggerPrimarySave()
+            }
+            setOnLongClickListener {
+                setPopoverVisible(false)
+                InkExporter.exportPdfAsync(uiContext, canvasView) { res ->
+                    showCaptureHud(res)
                 }
+                true
             }
         }
         utilRow.addView(shotChip)
@@ -845,6 +876,202 @@ class DualWindowOverlayHost(
             )
             canvasParams.blurBehindRadius = if (blurEnabled) blurPx else 0
             if (isAttached) wm.updateViewLayout(canvasContainer, canvasParams)
+        }
+    }
+
+    fun onForegroundAppChanged(pkg: String) {
+        currentForegroundPkg = pkg
+        if (!appPinEnabled || !isAttached) return
+        handler.post {
+            switchSheetTo(pkg)
+        }
+    }
+
+    private fun toggleAppPin() {
+        appPinEnabled = !appPinEnabled
+        if (::appPinChip.isInitialized) appPinChip.isToolActive = appPinEnabled
+        val target = if (appPinEnabled && !currentForegroundPkg.isNullOrBlank()) currentForegroundPkg!! else InkSheetStore.GLOBAL_SHEET
+        switchSheetTo(target)
+        showStatusBanner(if (appPinEnabled) "App-Pin ON ? ${shortAppName(target)}" else "App-Pin OFF ? Global Sheet")
+    }
+
+    private fun switchSheetTo(newKey: String) {
+        if (newKey == currentSheetKey) {
+            updateAppPinLabel()
+            return
+        }
+        sheets[currentSheetKey] = canvasView.getStrokesSnapshot().toMutableList()
+        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        currentSheetKey = newKey
+        val nextStrokes = sheets[newKey].orEmpty()
+        canvasView.loadSheetStrokes(nextStrokes)
+        updateAppPinLabel()
+    }
+
+    private fun updateAppPinLabel() {
+        if (!::appPinLabel.isInitialized) return
+        appPinLabel.text = if (appPinEnabled && currentSheetKey != InkSheetStore.GLOBAL_SHEET) {
+            "Pinned to: ${shortAppName(currentSheetKey)} (${canvasView.getStrokesSnapshot().size} strokes)"
+        } else {
+            "Layer: Global ? auto-saved (${canvasView.getStrokesSnapshot().size} strokes)"
+        }
+    }
+
+    private fun shortAppName(pkg: String): String {
+        if (pkg == InkSheetStore.GLOBAL_SHEET) return "Global"
+        return pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    }
+
+    private fun triggerPrimarySave() {
+        setPopoverVisible(false)
+        if (onCompositeScreenshotRequest != null) {
+            onCompositeScreenshotRequest.invoke()
+        } else {
+            canvasView.triggerShutterFlash()
+            InkExporter.exportTransparentPngAsync(uiContext, canvasView, copyToClipboard = true) { res ->
+                showCaptureHud(res)
+            }
+        }
+    }
+
+    private fun triggerTightCutout(bg: Bitmap?) {
+        canvasView.triggerShutterFlash()
+        InkExporter.exportTightCutoutPngAsync(uiContext, canvasView, backgroundBitmap = bg, copyToClipboard = true) { res ->
+            showCaptureHud(res)
+        }
+    }
+
+    private fun showStatusBanner(msg: String) {
+        showCaptureHud(ExportResult(ok = true, title = msg, subtitle = "InkGlass v4.0", contentUri = null))
+    }
+
+    fun showCaptureHud(result: ExportResult, cutoutBg: Bitmap? = null) {
+        handler.post {
+            hideCaptureHud()
+            lastCutoutBg = cutoutBg
+            val card = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+                background = GradientDrawable().apply {
+                    setColor(0xF2070D1A.toInt())
+                    cornerRadius = 18 * dp
+                    setStroke((1.5f * dp).toInt(), if (result.ok) 0xCC34D399.toInt() else 0xCCF43F5E.toInt())
+                }
+                elevation = 20 * dp
+            }
+
+            result.thumbnail?.let { bmp ->
+                val iv = ImageView(uiContext).apply {
+                    setImageBitmap(bmp)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = GradientDrawable().apply {
+                        setColor(0xFF0F172A.toInt())
+                        cornerRadius = 8 * dp
+                    }
+                    clipToOutline = true
+                    layoutParams = LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()).apply {
+                        marginEnd = (10 * dp).toInt()
+                    }
+                }
+                card.addView(iv)
+            }
+
+            val textCol = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (10 * dp).toInt() }
+            }
+            textCol.addView(TextView(uiContext).apply {
+                text = if (result.ok) "? ${result.title}" else "? ${result.title}"
+                setTextColor(if (result.ok) 0xFF34D399.toInt() else 0xFFFB7185.toInt())
+                textSize = 12.5f
+                paint.isFakeBoldText = true
+            })
+            textCol.addView(TextView(uiContext).apply {
+                text = result.subtitle
+                setTextColor(0xFFCBD5E1.toInt())
+                textSize = 10.5f
+                maxLines = 2
+            })
+            card.addView(textCol)
+
+            fun addHudBtn(label: String, bgHex: Int, fgHex: Int, onClick: () -> Unit) {
+                val btn = TextView(uiContext).apply {
+                    text = label
+                    setTextColor(fgHex)
+                    textSize = 11f
+                    paint.isFakeBoldText = true
+                    setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+                    background = GradientDrawable().apply {
+                        setColor(bgHex)
+                        cornerRadius = 10 * dp
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = (6 * dp).toInt() }
+                    setOnClickListener {
+                        onClick()
+                    }
+                }
+                card.addView(btn)
+            }
+
+            result.contentUri?.let { uri ->
+                addHudBtn("SHARE", 0xFF38BDF8.toInt(), 0xFF040812.toInt()) {
+                    hideCaptureHud()
+                    InkExporter.shareUri(uiContext, uri, result.mimeType)
+                }
+                addHudBtn("OPEN", 0xFF1E293B.toInt(), 0xFFF8FAFC.toInt()) {
+                    hideCaptureHud()
+                    InkExporter.openUri(uiContext, uri, result.mimeType)
+                }
+            }
+            if (cutoutBg != null && canvasView.getStrokesSnapshot().isNotEmpty()) {
+                addHudBtn("CROP", 0xFF10B981.toInt(), 0xFF040812.toInt()) {
+                    val bgToUse = lastCutoutBg
+                    lastCutoutBg = null
+                    hideCaptureHud()
+                    triggerTightCutout(bgToUse)
+                }
+            }
+
+            card.setOnClickListener { hideCaptureHud() }
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                windowType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = (42 * dp).toInt()
+            }
+
+            runCatching {
+                wm.addView(card, params)
+                captureHudView = card
+                handler.removeCallbacks(dismissHudRunnable)
+                handler.postDelayed(dismissHudRunnable, if (result.contentUri != null) 5200L else 2600L)
+            }
+        }
+    }
+
+    fun hideCaptureHud() {
+        handler.removeCallbacks(dismissHudRunnable)
+        captureHudView?.let { v ->
+            runCatching { wm.removeViewImmediate(v) }
+            captureHudView = null
+        }
+        lastCutoutBg?.let { bmp ->
+            runCatching { if (!bmp.isRecycled) bmp.recycle() }
+            lastCutoutBg = null
         }
     }
 }
