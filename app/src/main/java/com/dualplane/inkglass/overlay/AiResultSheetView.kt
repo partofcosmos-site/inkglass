@@ -68,7 +68,7 @@ class AiResultSheetView(
             id = "latex",
             label = "LaTeX / MD",
             accentColor = 0xFF38BDF8.toInt(),
-            prompt = "Transcribe all handwritten math, chemical equations, tables, code, and structured annotations in this image into clean, copy-ready Markdown with standard LaTeX ($...$ inline and $$...$$ display). Output ONLY the clean transcription with no filler."
+            prompt = "Transcribe all handwritten math, chemical equations, tables, code, and structured annotations in this image into clean, copy-ready Markdown with standard LaTeX (\$...\$ inline and \$\$...\$\$ display). Output ONLY the clean transcription with no filler."
         ),
         StudioMode(
             id = "cards",
@@ -407,7 +407,7 @@ Answer directly, concisely, and accurately referencing both the image and prior 
             }
             else -> return
         }
-        val clean = chunk.replace(Regex("[*#`\$]"), "").trim()
+        val clean = chunk.replace(Regex("[*#`\\$]"), "").trim()
         if (clean.isNotBlank()) {
             val mode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             runCatching { tts?.speak(clean, mode, null, "ink_${spokenOffset}") }
