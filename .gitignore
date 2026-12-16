@@ -12,3 +12,8 @@ captures/
 *.keystore
 *.apk
 *.aab
+# Personal device-only secrets (NEVER commit or push!)
+local.secrets.properties
+*.secrets.properties
+*.bak_v600
+patch_*.py

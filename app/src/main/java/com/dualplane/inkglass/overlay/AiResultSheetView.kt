@@ -12,6 +12,7 @@ import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -25,21 +26,19 @@ import com.dualplane.inkglass.ai.InkAiClient
 import java.util.Locale
 
 /**
- * InkGlass v6.2.0 - Ink-Native AI Studio Overlay Sheet.
- * Goes far beyond built-in Circle to Search with 7 ink-native workflows:
- *   1. Red-Pen Grade (diagnoses exact line where handwritten math/work went wrong)
- *   2. Socratic Hint (1 targeted nudge without spoiling the final answer)
- *   3. LaTeX / MD (clean copy-ready LaTeX + Markdown from handwriting/diagrams)
- *   4. Flashcards (Anki/Quizlet Q&A deck extracted from annotated notes)
- *   5. Clean Diagram (structured Mermaid / ASCII diagram + labeled component map)
- *   6. Deep Solve (full step-by-step derivation & verified final answer)
- *   7. Explain (connects circled/annotated content to underlying concepts)
- * Plus inline Multi-Turn Follow-Up / Custom Prompt input & sentence-chunked TTS.
+ * InkGlass v6.3.0 - Unified Ink-Native AI Studio Overlay Sheet.
+ * Capabilities impossible in built-in Circle to Search:
+ *   - 7 Ink-Native Studio Modes (Red-Pen Grade, Socratic Hint, LaTeX/MD, Flashcards, Clean Diagram, Deep Solve, Explain)
+ *   - 1-Tap Live Re-Check Ink Loop (hides sheet 1 frame, captures fresh screen+ink, grades updated handwriting with multi-turn memory)
+ *   - 1-Tap Pin-to-Screen Compact Translucent Card (keep writing with S Pen alongside the AI hint/formula/correction)
+ *   - Inline Multi-Turn Follow-Up Prompt Bar + Sentence-Chunked TTS + Personal Key Vault zero-config support
  */
 class AiResultSheetView(
     context: Context,
-    private val capturedBitmap: Bitmap,
-    private val onClose: () -> Unit
+    capturedBitmap: Bitmap,
+    private val onClose: () -> Unit,
+    private val onRecapture: (((Bitmap) -> Unit) -> Unit)? = null,
+    private val onPinToggle: ((Boolean) -> Unit)? = null
 ) : LinearLayout(context) {
 
     private data class StudioMode(
@@ -97,11 +96,20 @@ class AiResultSheetView(
     )
 
     private val dp = context.resources.displayMetrics.density
+    private var currentBitmap: Bitmap = capturedBitmap
+    private var isPinned = false
+
+    private val titleLabel: TextView
     private val statusLabel: TextView
+    private val pinBtn: TextView
+    private val recheckBtn: TextView
+    private val modeScroll: HorizontalScrollView
     private val resultView: TextView
     private val scrollView: ScrollView
-    private val speakBtn: TextView
+    private val followRow: LinearLayout
     private val followUpInput: EditText
+    private val footerRow: LinearLayout
+    private val speakBtn: TextView
     private val modeChips = mutableMapOf<String, TextView>()
 
     private var activeModeId: String = modes.first().id
@@ -121,7 +129,7 @@ class AiResultSheetView(
             setStroke((1.3f * dp).toInt(), 0x99A78BFA.toInt())
         }
         elevation = 22 * dp
-        setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+        setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
 
         // Init native Android TTS for sentence-chunked streaming audio
         tts = TextToSpeech(context.applicationContext) { status ->
@@ -131,33 +139,77 @@ class AiResultSheetView(
             }
         }
 
-        // Header
+        // Header: Title | Status | Re-Check | Pin | Close
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(TextView(context).apply {
-            text = "✦ Ink-Native AI Studio"
-            textSize = 13.5f
+        titleLabel = TextView(context).apply {
+            text = "\u2726 Ink AI Studio"
+            textSize = 13f
             setTextColor(0xFFE9D5FF.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-        })
+        }
+        header.addView(titleLabel)
 
         statusLabel = TextView(context).apply {
             text = "Ready"
-            textSize = 10.5f
+            textSize = 10f
             setTextColor(0xFF94A3B8.toInt())
-            setPadding((6 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+            setPadding((4 * dp).toInt(), 0, (6 * dp).toInt(), 0)
         }
         header.addView(statusLabel)
 
+        recheckBtn = TextView(context).apply {
+            text = "\u21BB Re-Check"
+            textSize = 10.5f
+            setTextColor(0xFF0B1220.toInt())
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = GradientDrawable().apply {
+                setColor(0xFF34D399.toInt())
+                cornerRadius = 9 * dp
+            }
+            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = (5 * dp).toInt()
+            }
+            visibility = if (onRecapture != null) View.VISIBLE else View.GONE
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                triggerLiveRecheck()
+            }
+        }
+        header.addView(recheckBtn)
+
+        pinBtn = TextView(context).apply {
+            text = "Pin"
+            textSize = 10.5f
+            setTextColor(0xFFE2E8F0.toInt())
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = GradientDrawable().apply {
+                setColor(0xFF1E293B.toInt())
+                cornerRadius = 9 * dp
+                setStroke((1 * dp).toInt(), 0x6638BDF8.toInt())
+            }
+            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = (5 * dp).toInt()
+            }
+            visibility = if (onPinToggle != null) View.VISIBLE else View.GONE
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                togglePinMode()
+            }
+        }
+        header.addView(pinBtn)
+
         header.addView(TextView(context).apply {
-            text = "✕"
+            text = "\u2715"
             textSize = 15f
             setTextColor(0xFFCBD5E1.toInt())
             gravity = Gravity.CENTER
-            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
+            setPadding((6 * dp).toInt(), (3 * dp).toInt(), (2 * dp).toInt(), (3 * dp).toInt())
             setOnClickListener {
                 dispose()
                 onClose()
@@ -166,7 +218,7 @@ class AiResultSheetView(
         addView(header)
 
         // Scrollable 7-Mode Ink-Native Studio Bar
-        val modeScroll = HorizontalScrollView(context).apply {
+        modeScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = (8 * dp).toInt()
@@ -199,12 +251,12 @@ class AiResultSheetView(
 
         // Scrollable streaming answer body
         scrollView = ScrollView(context).apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, (235 * dp).toInt()).apply {
-                topMargin = (10 * dp).toInt()
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, (230 * dp).toInt()).apply {
+                topMargin = (9 * dp).toInt()
             }
         }
         resultView = TextView(context).apply {
-            text = "Analyzing your screen & handwritten ink…"
+            text = "Analyzing your screen & handwritten ink\u2026"
             textSize = 13.5f
             setTextColor(0xFFF1F5F9.toInt())
             setLineSpacing(0f, 1.32f)
@@ -214,7 +266,7 @@ class AiResultSheetView(
         addView(scrollView)
 
         // Multi-Turn Follow-Up / Custom Prompt Bar
-        val followRow = LinearLayout(context).apply {
+        followRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -222,7 +274,7 @@ class AiResultSheetView(
             }
         }
         followUpInput = EditText(context).apply {
-            hint = "Ask a follow-up or custom ink prompt…"
+            hint = "Ask a follow-up or custom ink prompt\u2026"
             textSize = 12.5f
             setTextColor(0xFFF8FAFC.toInt())
             setHintTextColor(0xFF64748B.toInt())
@@ -270,7 +322,7 @@ class AiResultSheetView(
         addView(followRow)
 
         // Footer actions: Copy | Voice | Setup
-        val footer = LinearLayout(context).apply {
+        footerRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -302,17 +354,51 @@ class AiResultSheetView(
                 })
             }
         }
-        footer.addView(copyBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        footer.addView(speakBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (6 * dp).toInt() })
-        footer.addView(setupBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (6 * dp).toInt() })
-        addView(footer)
+        footerRow.addView(copyBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        footerRow.addView(speakBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (6 * dp).toInt() })
+        footerRow.addView(setupBtn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (6 * dp).toInt() })
+        addView(footerRow)
 
-        // Auto-run Red-Pen Grade if configured, else show instant setup guide
+        // Auto-run Red-Pen Grade if configured (including Personal Key Vault!), else show instant setup guide
         if (InkSettings.hasAiConfigured(context)) {
             selectMode(modes.first())
         } else {
             statusLabel.text = "Key Needed"
-            resultView.text = "Set your free Gemini AI Studio key (or Cloudflare Worker URL) in InkGlass -> Tap Setup below.\n\nOnce configured, Ink-Native AI Studio unlocks Red-Pen Grading, Socratic Hints, LaTeX/Markdown export, Flashcards, Clean Diagrams, Deep Solve, and Multi-Turn Follow-Ups directly over any app."
+            resultView.text = "Set your free Gemini AI Studio key (or Cloudflare Worker URL) in InkGlass -> Tap Setup below.\n\nOnce configured, Ink-Native AI Studio unlocks Red-Pen Grading, Socratic Hints, LaTeX/Markdown export, Flashcards, Clean Diagrams, Deep Solve, Live Re-Check Loop, and Pin-to-Screen directly over any app."
+        }
+    }
+
+    private fun togglePinMode() {
+        isPinned = !isPinned
+        alpha = if (isPinned) 0.88f else 1.0f
+        pinBtn.text = if (isPinned) "Expand" else "Pin"
+        recheckBtn.text = if (isPinned) "\u21BB" else "\u21BB Re-Check"
+        titleLabel.text = if (isPinned) "\u2726 Pinned" else "\u2726 Ink AI Studio"
+        statusLabel.visibility = if (isPinned) View.GONE else View.VISIBLE
+        modeScroll.visibility = if (isPinned) View.GONE else View.VISIBLE
+        followRow.visibility = if (isPinned) View.GONE else View.VISIBLE
+        footerRow.visibility = if (isPinned) View.GONE else View.VISIBLE
+        scrollView.layoutParams = (scrollView.layoutParams as LayoutParams).apply {
+            height = if (isPinned) (125 * dp).toInt() else (230 * dp).toInt()
+            topMargin = if (isPinned) (6 * dp).toInt() else (9 * dp).toInt()
+        }
+        resultView.textSize = if (isPinned) 12f else 13.5f
+        onPinToggle?.invoke(isPinned)
+    }
+
+    private fun triggerLiveRecheck() {
+        val recap = onRecapture ?: return
+        statusLabel.text = "Capturing\u2026"
+        statusLabel.setTextColor(0xFF34D399.toInt())
+        val prevContext = latestText.take(1400)
+        recap.invoke { freshBitmap ->
+            currentBitmap = freshBitmap
+            val recheckPrompt = if (prevContext.isNotBlank()) {
+                "LIVE INK RE-CHECK: The user just updated their handwritten work on screen after your previous feedback:\n---\n$prevContext\n---\n\nInspect their NEW handwriting in this fresh composite screenshot. Immediately say whether they fixed the issue (Verified / Almost / Still Off), grade the new step concisely, and give the next minimal red-pen nudge."
+            } else {
+                modes.first().prompt
+            }
+            runPrompt(recheckPrompt, "Re-Check")
         }
     }
 
@@ -354,13 +440,13 @@ class AiResultSheetView(
         latestText = ""
         spokenOffset = 0
         turnCount++
-        statusLabel.text = "$tag…"
+        statusLabel.text = "$tag\u2026"
         statusLabel.setTextColor(0xFFA78BFA.toInt())
-        resultView.text = "Streaming $tag…"
+        resultView.text = "Streaming $tag\u2026"
 
         activeHandle = InkAiClient.solveAsync(
             context = context,
-            compositeBitmap = capturedBitmap,
+            compositeBitmap = currentBitmap,
             userPrompt = prompt,
             onDelta = { _, full ->
                 latestText = full
@@ -371,7 +457,7 @@ class AiResultSheetView(
             onComplete = { full, model ->
                 latestText = full
                 resultView.text = full
-                statusLabel.text = "$tag · $model"
+                statusLabel.text = "$tag \u00b7 $model"
                 statusLabel.setTextColor(0xFF4ADE80.toInt())
                 if (ttsEnabled) speakNewSentences(full, flushFirst = false, flushTail = true)
             },

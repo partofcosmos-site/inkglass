@@ -1553,11 +1553,6 @@ class DualWindowOverlayHost(
         hideAiSheet()
         setPopoverVisible(false)
         val showSheet: (Bitmap) -> Unit = { bmp ->
-            val sheet = AiResultSheetView(
-                context = uiContext,
-                capturedBitmap = bmp,
-                onClose = { hideAiSheet() }
-            )
             val b = wm.currentWindowMetrics.bounds
             val lp = WindowManager.LayoutParams(
                 (b.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt()),
@@ -1571,6 +1566,47 @@ class DualWindowOverlayHost(
                 y = (22 * dp).toInt()
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
             }
+            lateinit var sheet: AiResultSheetView
+            sheet = AiResultSheetView(
+                context = uiContext,
+                capturedBitmap = bmp,
+                onClose = { hideAiSheet() },
+                onRecapture = { deliverFresh ->
+                    sheet.visibility = View.INVISIBLE
+                    sheet.postDelayed({
+                        val capNow = onAiCaptureRequest
+                        if (capNow != null) {
+                            capNow.invoke { freshBmp ->
+                                sheet.visibility = View.VISIBLE
+                                deliverFresh(freshBmp)
+                            }
+                        } else {
+                            sheet.visibility = View.VISIBLE
+                            deliverFresh(renderInkOnlyBitmap())
+                        }
+                    }, 70L)
+                },
+                onPinToggle = { pinned ->
+                    val boundsNow = wm.currentWindowMetrics.bounds
+                    if (pinned) {
+                        lp.width = (275 * dp).toInt().coerceAtMost((boundsNow.width() * 0.72f).toInt())
+                        lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        lp.gravity = Gravity.TOP or Gravity.END
+                        lp.x = (14 * dp).toInt()
+                        lp.y = (56 * dp).toInt()
+                    } else {
+                        lp.width = (boundsNow.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
+                        lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                        lp.x = 0
+                        lp.y = (22 * dp).toInt()
+                    }
+                    runCatching { wm.updateViewLayout(sheet, lp) }
+                }
+            )
             runCatching {
                 wm.addView(sheet, lp)
                 aiSheetView = sheet

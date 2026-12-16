@@ -15,6 +15,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -30,11 +31,17 @@ object InkAiClient {
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val keyCursor = AtomicInteger(0)
+
     private val GEMINI_CASCADE = listOf(
-        "gemini-3.8-flash",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
-        "gemini-2.5-flash"
+        "gemini-flash-latest"
     )
+
+    private fun redactSecrets(msg: String): String =
+        msg.replace(Regex("(key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
 
     private const val SYSTEM_PROMPT =
         "You are InkGlass STEM AI. The user circled, highlighted, or handwrote on their Android screen. " +
@@ -112,10 +119,16 @@ object InkAiClient {
         onError: (message: String) -> Unit
     ): StreamHandle {
         val handle = StreamHandle()
-        val workerUrl = InkSettings.getAiWorkerUrl(context)
-        val geminiKey = InkSettings.getAiGeminiKey(context)
+        val workerUrl = InkSettings.getAiWorkerUrl(context).ifBlank { PersonalKeyVault.getPersonalWorkerUrl() }
+        val userKey = InkSettings.getAiGeminiKey(context)
+        val keyChain = buildList {
+            if (userKey.isNotBlank()) add(userKey)
+            for (k in PersonalKeyVault.getKeys()) {
+                if (k !in this) add(k)
+            }
+        }
 
-        if (workerUrl.isBlank() && geminiKey.isBlank()) {
+        if (workerUrl.isBlank() && keyChain.isEmpty()) {
             mainHandler.post {
                 onError("No AI key or Worker URL set yet. Open InkGlass Setup to paste a free Gemini API key or Cloudflare Worker URL.")
             }
@@ -135,25 +148,31 @@ object InkAiClient {
                 if (handle.cancelled) return@execute
 
                 if (workerUrl.isNotBlank()) {
-                    val ok = streamViaWorker(workerUrl, geminiKey, b64Jpeg, userPrompt, handle, onDelta, onComplete)
+                    val ok = streamViaWorker(workerUrl, keyChain.firstOrNull().orEmpty(), b64Jpeg, userPrompt, handle, onDelta, onComplete)
                     if (ok || handle.cancelled) return@execute
                 }
 
-                if (geminiKey.isNotBlank()) {
+                if (keyChain.isNotEmpty()) {
                     var lastErr = "Gemini request failed"
+                    val startIdx = (keyCursor.getAndIncrement() and 0x7FFFFFFF) % keyChain.size
                     for (model in GEMINI_CASCADE) {
-                        if (handle.cancelled) return@execute
-                        val err = streamViaGeminiDirect(geminiKey, model, b64Jpeg, userPrompt, handle, onDelta, onComplete)
-                        if (err == null) return@execute
-                        lastErr = "$model: $err"
+                        for (attempt in keyChain.indices) {
+                            if (handle.cancelled) return@execute
+                            val slotIdx = (startIdx + attempt) % keyChain.size
+                            val err = streamViaGeminiDirect(keyChain[slotIdx], model, b64Jpeg, userPrompt, handle, onDelta, onComplete)
+                            if (err == null) return@execute
+                            lastErr = "$model (slot ${slotIdx + 1}/${keyChain.size}): ${redactSecrets(err)}"
+                            // If model itself is 404/not found, skip remaining keys and move to next model
+                            if (err.startsWith("HTTP 404")) break
+                        }
                     }
-                    mainHandler.post { onError(lastErr) }
+                    mainHandler.post { onError(redactSecrets(lastErr)) }
                 } else {
                     mainHandler.post { onError("Worker endpoint unreachable and no fallback Gemini key set.") }
                 }
             } catch (t: Throwable) {
                 if (!handle.cancelled) {
-                    mainHandler.post { onError(t.message ?: "AI request failed") }
+                    mainHandler.post { onError(redactSecrets(t.message ?: "AI request failed")) }
                 }
             }
         }

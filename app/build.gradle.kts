@@ -1,7 +1,17 @@
-﻿plugins {
+import java.util.Properties
+
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+val localSecrets = Properties().apply {
+    val f = rootProject.file("local.secrets.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun secretProp(name: String): String =
+    localSecrets.getProperty(name, "").replace("\"", "").trim()
 
 android {
     namespace = "com.dualplane.inkglass"
@@ -11,8 +21,30 @@ android {
         applicationId = "com.dualplane.inkglass"
         minSdk = 31
         targetSdk = 36
-        versionCode = 11
-        versionName = "6.2.0"
+        versionCode = 12
+        versionName = "6.3.0"
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("publicEdition") {
+            dimension = "edition"
+            buildConfigField("boolean", "IS_PERSONAL_BUILD", "false")
+            buildConfigField("String", "PERSONAL_KEYS_OBF", "\"\"")
+            buildConfigField("String", "PERSONAL_WORKER_URL", "\"\"")
+            buildConfigField("String", "ALLOWED_MODELS", "\"\"")
+        }
+        create("personal") {
+            dimension = "edition"
+            buildConfigField("boolean", "IS_PERSONAL_BUILD", "true")
+            buildConfigField("String", "PERSONAL_KEYS_OBF", "\"${secretProp("PERSONAL_KEYS_OBF")}\"")
+            buildConfigField("String", "PERSONAL_WORKER_URL", "\"${secretProp("PERSONAL_WORKER_URL")}\"")
+            buildConfigField("String", "ALLOWED_MODELS", "\"${secretProp("ALLOWED_MODELS")}\"")
+        }
     }
 
     splits {
