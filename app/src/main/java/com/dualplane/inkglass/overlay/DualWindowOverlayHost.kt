@@ -81,6 +81,10 @@ class DualWindowOverlayHost(
     private lateinit var fullDockLayout: DraggableDockLayout
     private lateinit var popoverContainer: LinearLayout
     private lateinit var miniOrbView: IconChipView
+    private lateinit var edgePeekView: TextView
+    private var isDockedEdgePeek = false
+    private var savedDockX = 0
+    private var savedDockY = 0
     private lateinit var toolbarParams: WindowManager.LayoutParams
 
     private var isAttached = false
@@ -433,15 +437,54 @@ class DualWindowOverlayHost(
         }
         miniOrbView.accentColor = if (isPassthrough) modePill.mode.color else canvasView.activeColor
         miniOrbView.invalidate()
+        if (::edgePeekView.isInitialized) {
+            val accent = if (isPassthrough) modePill.mode.color else canvasView.activeColor
+            edgePeekView.background = GradientDrawable().apply {
+                setColor(0xCC070D1A.toInt())
+                cornerRadius = 10 * dp
+                setStroke((1.6f * dp).toInt(), accent)
+            }
+            edgePeekView.setTextColor(accent)
+        }
+    }
+
+    fun hideTopBarToEdge(hide: Boolean) {
+        isDockedEdgePeek = hide
+        isCollapsedToOrb = false
+        if (hide && popoverOpen) setPopoverVisible(false)
+        val b = wm.currentWindowMetrics.bounds
+        if (hide) {
+            savedDockX = toolbarParams.x
+            savedDockY = toolbarParams.y
+            fullDockLayout.visibility = View.GONE
+            miniOrbView.visibility = View.GONE
+            edgePeekView.visibility = View.VISIBLE
+            val peekW = (18 * dp).toInt()
+            val snapRight = (toolbarParams.x + fullDockLayout.width / 2) >= b.width() / 2
+            toolbarParams.x = if (snapRight) (b.width() - peekW).coerceAtLeast(0) else 0
+            toolbarParams.y = toolbarParams.y.coerceIn((64 * dp).toInt(), (b.height() - (120 * dp).toInt()).coerceAtLeast((64 * dp).toInt()))
+        } else {
+            edgePeekView.visibility = View.GONE
+            miniOrbView.visibility = View.GONE
+            fullDockLayout.visibility = View.VISIBLE
+            val maxX = (b.width() - (348 * dp).toInt()).coerceAtLeast(0)
+            toolbarParams.x = savedDockX.coerceIn((8 * dp).toInt(), maxX)
+            toolbarParams.y = savedDockY.coerceIn((24 * dp).toInt(), (b.height() - (120 * dp).toInt()).coerceAtLeast((24 * dp).toInt()))
+        }
+        if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
     }
 
     fun toggleCollapseToOrb(collapse: Boolean) {
+        isDockedEdgePeek = false
         isCollapsedToOrb = collapse
         if (collapse && popoverOpen) setPopoverVisible(false)
+        edgePeekView.visibility = View.GONE
         fullDockLayout.visibility = if (collapse) View.GONE else View.VISIBLE
         miniOrbView.visibility = if (collapse) View.VISIBLE else View.GONE
         val b = wm.currentWindowMetrics.bounds
         if (collapse) {
+            savedDockX = toolbarParams.x
+            savedDockY = toolbarParams.y
             val orbPx = (46 * dp).toInt()
             toolbarParams.x = if (toolbarParams.x < b.width() / 2) {
                 (8 * dp).toInt()
@@ -450,7 +493,7 @@ class DualWindowOverlayHost(
             }
         } else {
             val maxX = (b.width() - (348 * dp).toInt()).coerceAtLeast(0)
-            toolbarParams.x = toolbarParams.x.coerceIn((8 * dp).toInt(), maxX)
+            toolbarParams.x = savedDockX.coerceIn((8 * dp).toInt(), maxX)
         }
         if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
     }
@@ -832,6 +875,34 @@ class DualWindowOverlayHost(
             onLongPress = { setCanvasTouchable(isPassthrough) }
         )
 
+        // 1b. Whisper-Thin Edge Peek Tab (1-tap hides entire top bar cleanly to screen edge!)
+        // Tap = restore top bar | Long-press = toggle DRAW <-> SCROLL without opening bar | Drag = slide along edge
+        edgePeekView = TextView(uiContext).apply {
+            text = "\u22EE"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF38BDF8.toInt())
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(0xCC070D1A.toInt())
+                cornerRadius = 10 * dp
+                setStroke((1.6f * dp).toInt(), 0xCC38BDF8.toInt())
+            }
+            elevation = 12 * dp
+            layoutParams = FrameLayout.LayoutParams((18 * dp).toInt(), (74 * dp).toInt())
+        }
+        attachOrbDragListener(
+            handle = edgePeekView,
+            onTap = { hideTopBarToEdge(false) },
+            onLongPress = {
+                setCanvasTouchable(isPassthrough)
+                showStatusBanner(
+                    if (isPassthrough) "Mode: ${modePill.mode.label}" else "Mode: DRAW",
+                    "Tap edge handle to restore top bar"
+                )
+            }
+        )
+
         // 2. Drag-Anywhere Liquid-Glass Dock
         fullDockLayout = DraggableDockLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
@@ -924,7 +995,12 @@ class DualWindowOverlayHost(
         row1.addView(primarySaveChip)
 
         val orbBtn = IconChipView(uiContext, IconChipView.IconType.COLLAPSE_ORB, 0xFF38BDF8.toInt(), chipDp = chipSizeDp - 1f).apply {
-            setOnClickListener { toggleCollapseToOrb(true) }
+            setOnClickListener { hideTopBarToEdge(true) }
+            setOnLongClickListener {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                toggleCollapseToOrb(true)
+                true
+            }
         }
         row1.addView(orbBtn)
 
@@ -982,6 +1058,11 @@ class DualWindowOverlayHost(
             setOnClickListener { canvasView.clearAll() }
         }
         row2.addView(clearChip)
+
+        val hideBarBtn = makeMiniPillBtn("HIDE", 0xFF94A3B8.toInt(), 0xFF0F172A.toInt(), 0x5538BDF8.toInt()) {
+            hideTopBarToEdge(true)
+        }
+        row2.addView(hideBarBtn)
 
         val dragHint = TextView(uiContext).apply {
             text = "\u2261"
@@ -1187,6 +1268,7 @@ class DualWindowOverlayHost(
 
         wrapper.addView(fullDockLayout)
         wrapper.addView(miniOrbView)
+        wrapper.addView(edgePeekView)
         return wrapper
     }
 

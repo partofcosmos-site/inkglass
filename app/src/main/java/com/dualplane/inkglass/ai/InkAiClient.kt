@@ -65,7 +65,7 @@ object InkAiClient {
         }
     }
 
-    fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1280, quality: Int = 82): String {
+    fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1600, quality: Int = 84): String {
         val w = bitmap.width
         val h = bitmap.height
         val longest = max(w, h)
@@ -307,7 +307,12 @@ object InkAiClient {
                 }))
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
-                    put("maxOutputTokens", 2048)
+                    put("maxOutputTokens", 4096)
+                    if (model.contains("gemini-3") || model.contains("gemini-2.5")) {
+                        put("thinkingConfig", JSONObject().apply {
+                            put("thinkingBudget", 512)
+                        })
+                    }
                 })
             }
 

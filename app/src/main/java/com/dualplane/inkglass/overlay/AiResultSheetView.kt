@@ -7,6 +7,11 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.text.TextUtils
 import android.view.Gravity
@@ -61,6 +66,14 @@ class AiResultSheetView(
 
     private val modes = listOf(
         StudioMode(
+            id = "solve",
+            label = "\u2726 Circle & Solve",
+            accentColor = 0xFFA78BFA.toInt(),
+            prompt = "Look closely at what I circled, underlined, boxed, or handwrote in ink on this screen " +
+                "(or the main visible question/problem if no ink is present). " +
+                "Lead immediately with the exact final answer, then give crisp, clean step-by-step reasoning."
+        ),
+        StudioMode(
             id = "grade",
             label = "\u270F\uFE0F Red-Pen Grade",
             accentColor = 0xFFFB7185.toInt(),
@@ -68,13 +81,6 @@ class AiResultSheetView(
                 "1) Give a clear verdict (Correct / Almost / Mistake Found). " +
                 "2) Point out the EXACT line or term where any sign, algebra, unit, or logic error occurred. " +
                 "3) Give ONLY the minimal corrective nudge so I can fix it myself."
-        ),
-        StudioMode(
-            id = "solve",
-            label = "\u2726 Full Solve",
-            accentColor = 0xFFA78BFA.toInt(),
-            prompt = "Solve or explain the problem/content I circled or wrote on this screen. " +
-                "Lead with the final answer clearly, then give crisp step-by-step reasoning."
         ),
         StudioMode(
             id = "socratic",
@@ -155,6 +161,9 @@ class AiResultSheetView(
     private var ttsReady = false
     private var ttsEnabled = false
     private var spokenOffset = 0
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isListeningVoice = false
+    private lateinit var micBtn: TextView
 
     init {
         isFocusableInTouchMode = true
@@ -412,7 +421,7 @@ class AiResultSheetView(
             }
         }
         followUpInput = EditText(context).apply {
-            hint = "Ask a follow-up (e.g. 'why step 2?')"
+            hint = "Tap \uD83C\uDF99 to talk or type a question..."
             setHintTextColor(0xFF64748B.toInt())
             setTextColor(Color.WHITE)
             textSize = 12.5f
@@ -434,6 +443,27 @@ class AiResultSheetView(
                 } else false
             }
         }
+        micBtn = TextView(context).apply {
+            text = "\uD83C\uDF99"
+            textSize = 14f
+            setTextColor(0xFF38BDF8.toInt())
+            gravity = Gravity.CENTER
+            minWidth = (38 * dp).toInt()
+            minHeight = (34 * dp).toInt()
+            background = GradientDrawable().apply {
+                setColor(0xFF172236.toInt())
+                cornerRadius = 11 * dp
+                setStroke((1.2f * dp).toInt(), 0x8838BDF8.toInt())
+            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                toggleVoiceTalk()
+            }
+        }
+        followRow.addView(micBtn)
         followRow.addView(followUpInput)
         followRow.addView(TextView(context).apply {
             text = "Ask"
@@ -791,7 +821,105 @@ class AiResultSheetView(
         }
     }
 
+    private fun updateMicBtnStyle() {
+        if (!::micBtn.isInitialized) return
+        micBtn.text = if (isListeningVoice) "\u23F9" else "\uD83C\uDF99"
+        micBtn.setTextColor(if (isListeningVoice) 0xFFFDA4AF.toInt() else 0xFF38BDF8.toInt())
+        micBtn.background = GradientDrawable().apply {
+            setColor(if (isListeningVoice) 0x44FB7185.toInt() else 0xFF172236.toInt())
+            cornerRadius = 11 * dp
+            setStroke((1.2f * dp).toInt(), if (isListeningVoice) 0xCCFB7185.toInt() else 0x8838BDF8.toInt())
+        }
+    }
+
+    private fun toggleVoiceTalk() {
+        if (isListeningVoice) {
+            stopVoiceTalk()
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            statusLabel.text = "Voice recognition unavailable on device"
+            Toast.makeText(context, "Android SpeechRecognizer unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching { tts?.stop() }
+        val sr = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(context.applicationContext).also {
+            speechRecognizer = it
+        }
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                isListeningVoice = true
+                updateMicBtnStyle()
+                statusLabel.text = "\uD83C\uDF99 Listening\u2026 speak your question now"
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                statusLabel.text = "Processing voice\u2026"
+            }
+            override fun onError(error: Int) {
+                isListeningVoice = false
+                updateMicBtnStyle()
+                val msg = when (error) {
+                    SpeechRecognizer.ERROR_AUDIO -> "Mic audio error"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Grant Microphone permission for InkGlass"
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that — tap \uD83C\uDF99 to try again"
+                    else -> "Voice error ($error)"
+                }
+                statusLabel.text = msg
+            }
+            override fun onResults(results: Bundle?) {
+                isListeningVoice = false
+                updateMicBtnStyle()
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (spoken.isNotBlank()) {
+                    followUpInput.setText(spoken)
+                    // Auto-enable spoken TTS response when the user talks!
+                    if (!ttsEnabled) {
+                        ttsEnabled = true
+                        ttsBtn.text = "Mute"
+                    }
+                    submitFollowUpText(spoken, "\uD83C\uDF99 Voice")
+                } else {
+                    statusLabel.text = "No speech detected"
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (partial.isNotBlank()) {
+                    followUpInput.setText(partial)
+                    followUpInput.setSelection(partial.length)
+                }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        }
+        isListeningVoice = true
+        updateMicBtnStyle()
+        statusLabel.text = "\uD83C\uDF99 Starting mic\u2026"
+        runCatching { sr.startListening(intent) }.onFailure { err ->
+            isListeningVoice = false
+            updateMicBtnStyle()
+            statusLabel.text = "Mic failed: ${err.message}"
+        }
+    }
+
+    private fun stopVoiceTalk() {
+        isListeningVoice = false
+        updateMicBtnStyle()
+        runCatching { speechRecognizer?.stopListening() }
+    }
+
     fun dispose() {
+        stopVoiceTalk()
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
         activeHandle?.cancel()
         activeHandle = null
         runCatching {

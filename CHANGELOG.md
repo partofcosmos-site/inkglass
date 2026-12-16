@@ -2,6 +2,14 @@
 
 All notable changes to **InkGlass** live here.
 
+## [6.6.0] - 2026-12-17
+### Added
+- **Hideable Top Floating Bar (Edge-Peek Handle):** Added a 1-tap `HIDE` pill on Row 2 (and upgraded the Row-1 collapse button) to tuck the entire top floating bar cleanly off-screen into a whisper-thin `18dp x 74dp` translucent edge handle. Tap the edge handle to restore the bar, drag it vertically along either edge, or long-press it to toggle `DRAW <-> SCROLL` without even opening the bar.
+- **Native 1-Tap Voice Talk in AI Studio (`SpeechRecognizer`):** Added a glowing microphone button right in the AI Studio input bar. Tap to speak your question live with real-time partial transcription; when you stop speaking, InkGlass auto-submits your question with the screen+ink image and auto-reads the answer back via Android `TextToSpeech`.
+
+### Fixed
+- **Circle-to-Solve AI speed & default mode:** Switched the default AI Studio mode from `Red-Pen Grade` to `Circle & Solve`, raised capture resolution to `1600px` JPEG for sharp small math text, and added `thinkingConfig.thinkingBudget = 512` with `maxOutputTokens = 4096` so `gemini-3-flash-preview` streams its first visible token fast instead of burning tokens on hidden thinking.
+
 ## [6.0.0] - 2026-12-16
 ### Added
 - **Zero-Clutter Invisible Hardware Triggers (0 floating buttons when closed):**
