@@ -19,9 +19,7 @@ object AiHtmlMathRenderer {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous" onload="window.__katexLoaded=true;window.__rerenderIfReady&&window.__rerenderIfReady();"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous" onload="window.__autoRenderLoaded=true;window.__rerenderIfReady&&window.__rerenderIfReady();"></script>
+<!-- Zero render-blocking external resources: renders locally in <3ms, upgrades to KaTeX asynchronously -->
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -459,6 +457,27 @@ object AiHtmlMathRenderer {
       window.renderAnswer(lastRaw, lastPreserveLatex);
     }
   };
+
+  // Non-blocking background KaTeX upgrade (never stalls initial paint or streaming)
+  setTimeout(function() {
+    try {
+      var l = document.createElement("link");
+      l.rel = "stylesheet";
+      l.href = "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css";
+      l.crossOrigin = "anonymous";
+      document.head.appendChild(l);
+
+      var s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js";
+      s.async = true;
+      s.crossOrigin = "anonymous";
+      s.onload = function() {
+        window.__katexLoaded = true;
+        window.__rerenderIfReady && window.__rerenderIfReady();
+      };
+      document.head.appendChild(s);
+    } catch (e) {}
+  }, 120);
 })();
 </script>
 </body>

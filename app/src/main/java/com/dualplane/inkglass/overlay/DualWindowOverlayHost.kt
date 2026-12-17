@@ -1645,15 +1645,10 @@ class DualWindowOverlayHost(
         val showSheet: (Bitmap) -> Unit = { bmp ->
             val b = wm.currentWindowMetrics.bounds
             val fullW = (b.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
-            val sheetWindowType = if (android.provider.Settings.canDrawOverlays(uiContext)) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                windowType
-            }
             val lp = WindowManager.LayoutParams(
                 fullW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                sheetWindowType,
+                windowType,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT

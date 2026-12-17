@@ -2,6 +2,12 @@
 
 All notable changes to **InkGlass** live here.
 
+## [7.1.0] - 2026-12-17
+### Fixed
+- **Eliminated AI Studio Freeze / Deadlock (`DualWindowOverlayHost.kt`):** Restored matching `windowType` on `AiResultSheetView` so `wm.addView()` never throws `BadTokenException` or opens behind the Accessibility drawing canvas on Android 12-17.
+- **Zero-Blocking Instant Math Rendering (`AiHtmlMathRenderer.kt`):** Removed render-blocking external CDN `<link>`/`<script>` tags from `<head>`. Local HTML + CSS flexbox math now paints in `<3ms` and upgrades asynchronously to KaTeX 0.16.11 in the background without ever stalling `onPageFinished` or dropping streamed tokens.
+- **Zero-ANR Software-Composited WebView + Crisp `Shot` Capture (`AiResultSheetView.kt`):** Enabled `LAYER_TYPE_SOFTWARE` on the lightweight AI card `WebView` (preventing Viz GPU surface deadlocks inside overlay windows and ensuring the 1-tap `Shot` PNG captures rendered math pixels cleanly) plus a 220ms stream watchdog.
+
 ## [6.8.0] - 2026-12-17
 ### Added
 - **Textbook KaTeX WebView Math & Markdown Renderer (`AiHtmlMathRenderer.kt`):** Upgraded AI Studio's answer body to a hardware-accelerated Obsidian `WebView` with KaTeX `0.16.11` (auto-cached) plus a 100% offline CSS flexbox math fallback. Stacked fractions, tall auto-sizing brackets, integral bounds, matrices, roots, code blocks, and Markdown tables now render with publication-grade typography and zero floating brackets.

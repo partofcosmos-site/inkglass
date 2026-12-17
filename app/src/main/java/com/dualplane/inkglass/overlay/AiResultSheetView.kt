@@ -543,7 +543,8 @@ class AiResultSheetView(
     private fun initAnswerRenderer() {
         val created = runCatching {
             val wv = WebView(context.applicationContext).apply {
-                setBackgroundColor(0xFF0B1220.toInt())
+                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                setBackgroundColor(0xFF0A0F1A.toInt())
                 isVerticalScrollBarEnabled = true
                 isHorizontalScrollBarEnabled = false
                 settings.apply {
@@ -574,6 +575,15 @@ class AiResultSheetView(
             )
             mathWebView = wv
             bodyHost.addView(wv)
+            // Safety watchdog: never drop streamed tokens if onPageFinished is delayed
+            wv.postDelayed({
+                if (!webViewReady && mathWebView === wv) {
+                    webViewReady = true
+                    pendingHtmlRaw?.let { raw ->
+                        pushToWebView(raw, pendingPreserveLatex, force = true)
+                    }
+                }
+            }, 220L)
             true
         }.getOrDefault(false)
 
