@@ -150,19 +150,19 @@ class AiResultSheetView(
         val screenH = context.resources.displayMetrics.heightPixels
         val bodyHeightPx = (screenH * 0.46f).toInt().coerceIn((250 * dp).toInt(), (430 * dp).toInt())
 
-        // === 1. MINIMIZED FLOATING AI ORB (48dp draggable bubble) ===
+        // === 1. MINIMIZED FLOATING AI ORB (52dp Obsidian Glass bubble) ===
         orbView = TextView(context).apply {
             text = "\u2726"
             textSize = 20f
-            setTextColor(0xFFE9D5FF.toInt())
+            setTextColor(ObsidianGlass.TEXT_PRIMARY)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xF2121B30.toInt())
-                setStroke((2f * dp).toInt(), 0xFF38BDF8.toInt())
+                setColor(ObsidianGlass.BG_GLASS_PANEL)
+                setStroke((1.5f * dp).toInt(), ObsidianGlass.ACCENT_ICE)
             }
             elevation = 16 * dp
-            layoutParams = LayoutParams((48 * dp).toInt(), (48 * dp).toInt())
+            layoutParams = LayoutParams((52 * dp).toInt(), (52 * dp).toInt())
             visibility = View.GONE
             attachDraggableOrbTouch(this)
         }
@@ -171,15 +171,32 @@ class AiResultSheetView(
         // === 2. MAIN STUDIO / PINNED PANEL ===
         panelContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(0xF60A0F1A.toInt())
-                cornerRadius = 18 * dp
-                setStroke((1.0f * dp).toInt(), 0x4494A3B8.toInt())
-            }
-            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_GLASS_PANEL,
+                border = ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 20f,
+                strokeDp = 1f
+            )
+            elevation = 18 * dp
+            setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         addView(panelContainer)
+
+        // Sleek centered top drag grab pill
+        val grabPill = View(context).apply {
+            background = GradientDrawable().apply {
+                setColor(0x44FFFFFF)
+                cornerRadius = 999f * dp
+            }
+            layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (3.5f * dp).toInt()).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = (7 * dp).toInt()
+            }
+            attachDraggableHeaderTouch(this)
+        }
+        panelContainer.addView(grabPill)
 
         // Row 1: Drag Handle + Brain Tier Pill + Re-Check / Pin / Min / Close
         headerBar = LinearLayout(context).apply {
@@ -188,9 +205,9 @@ class AiResultSheetView(
         }
 
         titleLabel = TextView(context).apply {
-            text = "InkGlass AI"
-            textSize = 13f
-            setTextColor(0xFFE9D5FF.toInt())
+            text = "InkGlass"
+            textSize = 13.5f
+            setTextColor(ObsidianGlass.TEXT_PRIMARY)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
@@ -247,16 +264,17 @@ class AiResultSheetView(
         pinBtn = TextView(context).apply {
             text = "Pin"
             textSize = 10.5f
-            setTextColor(0xFFE2E8F0.toInt())
+            setTextColor(ObsidianGlass.TEXT_PRIMARY)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
             minWidth = (34 * dp).toInt()
             minHeight = (28 * dp).toInt()
-            background = GradientDrawable().apply {
-                setColor(0xFF1E293B.toInt())
-                cornerRadius = 9 * dp
-                setStroke((1 * dp).toInt(), 0x6638BDF8.toInt())
-            }
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_SURFACE,
+                border = ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 10f
+            )
             setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = (4 * dp).toInt()
@@ -272,16 +290,17 @@ class AiResultSheetView(
         minBtn = TextView(context).apply {
             text = "\u2014"
             textSize = 13f
-            setTextColor(0xFF38BDF8.toInt())
+            setTextColor(ObsidianGlass.TEXT_SECONDARY)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
             minWidth = (30 * dp).toInt()
             minHeight = (28 * dp).toInt()
-            background = GradientDrawable().apply {
-                setColor(0xFF1E293B.toInt())
-                cornerRadius = 9 * dp
-                setStroke((1 * dp).toInt(), 0x66A78BFA.toInt())
-            }
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_SURFACE,
+                border = ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 10f
+            )
             setPadding((6 * dp).toInt(), (3 * dp).toInt(), (6 * dp).toInt(), (3 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = (4 * dp).toInt()
@@ -406,30 +425,31 @@ class AiResultSheetView(
         quickFollowScroll.visibility = View.GONE
         panelContainer.addView(quickFollowScroll)
 
-        // Conversational Follow-up Input Row
+        // Unified Pill Follow-up Input Bar
         followRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_SURFACE,
+                border = ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 22f
+            )
+            setPadding((5 * dp).toInt(), (4 * dp).toInt(), (5 * dp).toInt(), (4 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (6 * dp).toInt()
+                topMargin = (8 * dp).toInt()
             }
         }
         followUpInput = EditText(context).apply {
             hint = "Ask about this screen..."
             setHintTextColor(0xFF64748B.toInt())
-            setTextColor(Color.WHITE)
-            textSize = 12.5f
+            setTextColor(ObsidianGlass.TEXT_PRIMARY)
+            textSize = 13f
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEND
-            background = GradientDrawable().apply {
-                setColor(0xFF172236.toInt())
-                cornerRadius = 11 * dp
-                setStroke((1 * dp).toInt(), 0x44A78BFA.toInt())
-            }
-            setPadding((11 * dp).toInt(), (7 * dp).toInt(), (11 * dp).toInt(), (7 * dp).toInt())
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = (6 * dp).toInt()
-            }
+            background = null
+            setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND) {
                     submitFollowUp()
@@ -439,19 +459,19 @@ class AiResultSheetView(
         }
         micBtn = TextView(context).apply {
             text = "Mic"
-            textSize = 14f
-            setTextColor(0xFF38BDF8.toInt())
+            textSize = 11.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(ObsidianGlass.ACCENT_ICE)
             gravity = Gravity.CENTER
             minWidth = (38 * dp).toInt()
-            minHeight = (34 * dp).toInt()
-            background = GradientDrawable().apply {
-                setColor(0xFF172236.toInt())
-                cornerRadius = 11 * dp
-                setStroke((1.2f * dp).toInt(), 0x8838BDF8.toInt())
-            }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = (6 * dp).toInt()
-            }
+            minHeight = (32 * dp).toInt()
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_ELEVATED,
+                border = ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 16f
+            )
+            setPadding((9 * dp).toInt(), (4 * dp).toInt(), (9 * dp).toInt(), (4 * dp).toInt())
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 toggleVoiceTalk()
@@ -460,16 +480,17 @@ class AiResultSheetView(
         followRow.addView(micBtn)
         followRow.addView(followUpInput)
         followRow.addView(TextView(context).apply {
-            text = "Ask"
-            textSize = 12f
-            setTextColor(0xFF0B1220.toInt())
+            text = "Send"
+            textSize = 11.5f
+            setTextColor(ObsidianGlass.BG_DEEP)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
+            minHeight = (32 * dp).toInt()
             background = GradientDrawable().apply {
-                setColor(0xFFA78BFA.toInt())
-                cornerRadius = 11 * dp
+                setColor(ObsidianGlass.ACCENT_ICE)
+                cornerRadius = 16 * dp
             }
-            setPadding((13 * dp).toInt(), (7 * dp).toInt(), (13 * dp).toInt(), (7 * dp).toInt())
+            setPadding((14 * dp).toInt(), (5 * dp).toInt(), (14 * dp).toInt(), (5 * dp).toInt())
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 submitFollowUp()
@@ -544,7 +565,7 @@ class AiResultSheetView(
         val created = runCatching {
             val wv = WebView(context.applicationContext).apply {
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                setBackgroundColor(0xFF0A0F1A.toInt())
+                setBackgroundColor(ObsidianGlass.BG_DEEP)
                 isVerticalScrollBarEnabled = true
                 isHorizontalScrollBarEnabled = false
                 settings.apply {

@@ -1,8 +1,9 @@
-﻿package com.dualplane.inkglass
+package com.dualplane.inkglass
 
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -10,25 +11,26 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.View
 import android.view.accessibility.AccessibilityManager
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.text.InputType
 import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.Toast
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.dualplane.inkglass.ai.PersonalKeyVault
 import com.dualplane.inkglass.overlay.InkAccessibilityService
 import com.dualplane.inkglass.overlay.InkOverlayService
+import com.dualplane.inkglass.overlay.ObsidianGlass
 
 /**
- * InkGlass v5.0.0 — Obsidian Liquid-Glass Control Center.
- * Features live tri-state Accessibility binding detection (BOUND / REBINDING / DISABLED),
- * AccessibilityStateChangeListener + service bind listeners, and instant 1-tap launch.
+ * InkGlass v8.0.0 - Obsidian Glass Control Center.
+ * Zero-clutter OLED control deck with live tri-state Accessibility binding,
+ * 1-tap full-screen / glass-pad launch, hardware wake triggers, and private AI vault status.
  */
 class MainActivity : Activity() {
 
@@ -47,7 +49,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Instant zero-UI launch for ADB / Bixby Routines / S Pen Air Command shortcuts
         val canLaunch = Settings.canDrawOverlays(this) || InkAccessibilityService.instance != null
         if (intent?.getBooleanExtra("auto_launch", false) == true && canLaunch) {
             val glassPad = intent.getBooleanExtra("glass_pad", false)
@@ -56,33 +57,36 @@ class MainActivity : Activity() {
             return
         }
 
-        window.statusBarColor = 0xFF060B14.toInt()
-        window.navigationBarColor = 0xFF060B14.toInt()
+        window.statusBarColor = ObsidianGlass.BG_DEEP
+        window.navigationBarColor = ObsidianGlass.BG_DEEP
 
         accessibilityManager = getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
 
         val dp = resources.displayMetrics.density
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(0xFF060B14.toInt())
+            setBackgroundColor(ObsidianGlass.BG_DEEP)
+            isVerticalScrollBarEnabled = false
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((22 * dp).toInt(), (36 * dp).toInt(), (22 * dp).toInt(), (32 * dp).toInt())
+            setPadding((20 * dp).toInt(), (40 * dp).toInt(), (20 * dp).toInt(), (36 * dp).toInt())
         }
 
-        // Header Pill
         val deviceHasStylus = hasHardwareStylus()
-        val deviceTag = "${Build.MODEL} · ${if (deviceHasStylus) "EMR S Pen Ready" else "120Hz Touch"} · v6.5"
+        val deviceTag = "${Build.MODEL} · ${if (deviceHasStylus) "S Pen Ready" else "120Hz Touch"} · v8.0"
         root.addView(TextView(this).apply {
-            text = "  $deviceTag  "
+            text = deviceTag
             textSize = 11.5f
-            setTextColor(0xFF38BDF8.toInt())
-            background = GradientDrawable().apply {
-                setColor(0x1F38BDF8)
-                cornerRadius = 14 * dp
-                setStroke((1 * dp).toInt(), 0x5538BDF8)
-            }
-            setPadding((10 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(ObsidianGlass.ACCENT_ICE)
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = 0x1A38BDF8,
+                border = 0x4438BDF8,
+                radiusDp = 999f,
+                strokeDp = 1f
+            )
+            setPadding((12 * dp).toInt(), (5 * dp).toInt(), (12 * dp).toInt(), (5 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -91,36 +95,46 @@ class MainActivity : Activity() {
 
         root.addView(TextView(this).apply {
             text = "InkGlass"
-            textSize = 34f
+            textSize = 32f
+            letterSpacing = -0.02f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(ObsidianGlass.TEXT_PRIMARY)
         })
 
         root.addView(TextView(this).apply {
-            text = "Multi-page vector sheets · STEM Zoom-Box · Zero-clutter hardware wake · Ink-Native AI Studio (7 Modes + Multi-Turn)"
+            text = "Continuous screen ink, STEM Zoom-Box, lasso & instant on-screen AI."
             textSize = 13.5f
-            setTextColor(0xFF94A3B8.toInt())
-            setPadding(0, (4 * dp).toInt(), 0, (22 * dp).toInt())
+            setTextColor(ObsidianGlass.TEXT_MUTED)
+            setPadding(0, (4 * dp).toInt(), 0, (20 * dp).toInt())
         })
 
-        // Live Status Card
-        val statusCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
-            background = GradientDrawable().apply {
-                setColor(0xFF0F172A.toInt())
-                cornerRadius = 20 * dp
-                setStroke((1 * dp).toInt(), 0xFF1E293B.toInt())
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (18 * dp).toInt() }
-        }
+        root.addView(makeActionButton(
+            title = "Launch Full-Screen Ink",
+            subtitle = "Write over any app, PDF, or video with 1-tap passthrough",
+            bgHex = ObsidianGlass.ACCENT_ICE,
+            strokeHex = 0x55FFFFFF,
+            titleColor = ObsidianGlass.BG_DEEP,
+            subColor = 0xCC0B0D12.toInt(),
+            dp = dp
+        ) { launchOverlay(glassPad = false) })
+
+        root.addView(makeActionButton(
+            title = "Launch Floating Glass Pad",
+            subtitle = "Resizable frosted scratchpad with magnetic edge orb",
+            bgHex = ObsidianGlass.BG_SURFACE,
+            strokeHex = ObsidianGlass.BORDER_SUBTLE,
+            titleColor = ObsidianGlass.TEXT_PRIMARY,
+            subColor = ObsidianGlass.TEXT_MUTED,
+            dp = dp
+        ) { launchOverlay(glassPad = true) })
+
+        val statusCard = makeSectionCard(dp, topMarginDp = 4f, bottomMarginDp = 14f)
+        statusCard.addView(makeSectionLabel("SYSTEM READINESS", dp))
 
         statusBadge = TextView(this).apply {
             textSize = 13f
-            setTextColor(0xFFE2E8F0.toInt())
+            setLineSpacing(3f, 1.0f)
+            setTextColor(ObsidianGlass.TEXT_SECONDARY)
         }
         statusCard.addView(statusBadge)
 
@@ -140,154 +154,100 @@ class MainActivity : Activity() {
         statusCard.addView(pillsRow)
         root.addView(statusCard)
 
-        // Primary Launch Buttons
-        root.addView(makeActionButton(
-            title = "Launch Full-Screen Ink",
-            subtitle = "Liquid Pen · Fountain · Laser-Straight Highlighter · Arrow · 1-Tap Scroll",
-            bgHex = 0xFF0EA5E9.toInt(),
-            strokeHex = 0xFF38BDF8.toInt(),
-            titleColor = 0xFF020617.toInt(),
-            subColor = 0xCC020617.toInt(),
-            dp = dp
-        ) { launchOverlay(glassPad = false) })
-
-        root.addView(makeActionButton(
-            title = "Launch Floating Glass Pad",
-            subtitle = "Draggable frosted scratchpad with resize handle & magnetic edge orb",
-            bgHex = 0xFF111827.toInt(),
-            strokeHex = 0xFF334155.toInt(),
-            titleColor = 0xFFF8FAFC.toInt(),
-            subColor = 0xFF94A3B8.toInt(),
-            dp = dp
-        ) { launchOverlay(glassPad = true) })
-
-        // Feature Highlights Footer
-        root.addView(TextView(this).apply {
-            text = "PRO GESTURES\n• Tap DRAW / SCROLL pill -> Instant passthrough (S Pen writes while finger scrolls!)\n• Tap Color Dot -> Continuous Size & Opacity sliders (auto-hides when drawing)\n• Hold stroke end 0.4s -> Auto-snap Arrow, Axis-Locked Line, Circle, or Rect\n• Long-press Edge Orb -> Toggle Draw/Scroll without expanding dock"
-            textSize = 12.5f
-            setLineSpacing(6f, 1.0f)
-            setTextColor(0xFF64748B.toInt())
-            setPadding((4 * dp).toInt(), (14 * dp).toInt(), (4 * dp).toInt(), 0)
-        })
-
-
-        // v6.5 Zero-Clutter Hardware Triggers Card
-        val trigCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
-            background = GradientDrawable().apply {
-                setColor(0xFF0F172A.toInt())
-                cornerRadius = 20 * dp
-                setStroke((1 * dp).toInt(), 0xFF1E293B.toInt())
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (14 * dp).toInt(); bottomMargin = (14 * dp).toInt() }
-        }
+        val trigCard = makeSectionCard(dp, topMarginDp = 0f, bottomMarginDp = 14f)
+        trigCard.addView(makeSectionLabel("HARDWARE WAKE", dp))
         trigCard.addView(TextView(this).apply {
-            text = "Zero-Clutter Triggers (0 Floating Buttons)"
-            textSize = 14f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(0xFF38BDF8.toInt())
-            setPadding(0, 0, 0, (6 * dp).toInt())
-        })
-        trigCard.addView(TextView(this).apply {
-            text = "Tip: Map Samsung Side Key double-press, Good Lock One Hand Operation+, RegiStar Back-Tap, or Pentastic to 'Toggle InkGlass' for instant flicker-free wake."
+            text = "Map Side Key double-press, One Hand Operation+, or RegiStar to Toggle InkGlass for zero-clutter wake."
             textSize = 12f
-            setTextColor(0xFF94A3B8.toInt())
-            setPadding(0, 0, 0, (8 * dp).toInt())
+            setLineSpacing(3f, 1.0f)
+            setTextColor(ObsidianGlass.TEXT_MUTED)
+            setPadding(0, 0, 0, (10 * dp).toInt())
         })
-        trigCard.addView(CheckBox(this).apply {
-            text = "Vol Up + Vol Down Quick Chord (<140ms)"
-            textSize = 13f
-            setTextColor(0xFFE2E8F0.toInt())
-            isChecked = InkSettings.isVolChordEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, checked -> InkSettings.setVolChordEnabled(this@MainActivity, checked) }
-        })
-        trigCard.addView(CheckBox(this).apply {
-            text = "S-Pen Detach Auto-Open / Insert Auto-Hide"
-            textSize = 13f
-            setTextColor(0xFFE2E8F0.toInt())
-            isChecked = InkSettings.isSpenDetachEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, checked -> InkSettings.setSpenDetachEnabled(this@MainActivity, checked) }
-        })
+        trigCard.addView(makeStyledCheckBox(
+            label = "Volume Up + Down quick chord (<140ms)",
+            checked = InkSettings.isVolChordEnabled(this),
+            dp = dp
+        ) { InkSettings.setVolChordEnabled(this, it) })
+        trigCard.addView(makeStyledCheckBox(
+            label = "S Pen detach auto-open / insert auto-hide",
+            checked = InkSettings.isSpenDetachEnabled(this),
+            dp = dp
+        ) { InkSettings.setSpenDetachEnabled(this, it) })
         if (deviceHasStylus) {
-            trigCard.addView(CheckBox(this).apply {
-                text = "Invisible Top-Right Corner Stylus Hover-Wake"
-                textSize = 13f
-                setTextColor(0xFFE2E8F0.toInt())
-                isChecked = InkSettings.isStylusHoverWakeEnabled(this@MainActivity)
-                setOnCheckedChangeListener { _, checked ->
-                    InkSettings.setStylusHoverWakeEnabled(this@MainActivity, checked)
-                    InkAccessibilityService.instance?.syncStylusHoverCorner()
-                }
+            trigCard.addView(makeStyledCheckBox(
+                label = "Top-right corner stylus hover-wake",
+                checked = InkSettings.isStylusHoverWakeEnabled(this),
+                dp = dp
+            ) {
+                InkSettings.setStylusHoverWakeEnabled(this, it)
+                InkAccessibilityService.instance?.syncStylusHoverCorner()
             })
         }
         root.addView(trigCard)
 
-        // v6.5 Ink-Native AI Studio Card
-        val aiCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
-            background = GradientDrawable().apply {
-                setColor(0xFF0F172A.toInt())
-                cornerRadius = 20 * dp
-                setStroke((1 * dp).toInt(), 0x55A78BFA.toInt())
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (18 * dp).toInt() }
-        }
-        aiCard.addView(TextView(this).apply {
-            text = if (PersonalKeyVault.activeKeyCount() > 0) "✦ Ink-Native AI Studio · Vault Active (${PersonalKeyVault.activeKeyCount()} keys)" else "✦ Ink-Native AI Studio"
-            textSize = 14f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(0xFFC4B5FD.toInt())
-            setPadding(0, 0, 0, (6 * dp).toInt())
-        })
-        val etGeminiKey = EditText(this).apply {
-            hint = "Gemini AI Studio Key (optional, stored locally)"
-            setText(InkSettings.getAiGeminiKey(this@MainActivity))
-            setTextColor(Color.WHITE)
-            setHintTextColor(0xFF64748B.toInt())
-            textSize = 12.5f
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val etWorkerUrl = EditText(this).apply {
-            hint = "Cloudflare Worker URL (optional free failover proxy)"
-            setText(InkSettings.getAiWorkerUrl(this@MainActivity))
-            setTextColor(Color.WHITE)
-            setHintTextColor(0xFF64748B.toInt())
-            textSize = 12.5f
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        }
+        val aiCard = makeSectionCard(dp, topMarginDp = 0f, bottomMarginDp = 16f)
+        val vaultKeys = PersonalKeyVault.activeKeyCount()
+        aiCard.addView(makeSectionLabel(
+            if (vaultKeys > 0) "INKGLASS AI · PERSONAL VAULT ($vaultKeys KEYS)" else "INKGLASS AI",
+            dp,
+            color = if (vaultKeys > 0) ObsidianGlass.SEMANTIC_EMERALD else ObsidianGlass.ACCENT_ICE
+        ))
+
+        val etGeminiKey = makeStyledInput(
+            hintText = "Custom Gemini API key (optional)",
+            initial = InkSettings.getAiGeminiKey(this),
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            dp = dp
+        )
+        val etWorkerUrl = makeStyledInput(
+            hintText = "Cloudflare Worker relay URL (optional)",
+            initial = InkSettings.getAiWorkerUrl(this),
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            dp = dp
+        )
         val btnSaveAi = TextView(this).apply {
             text = "Save AI Settings"
             textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(0xFF060B14.toInt())
-            background = GradientDrawable().apply {
-                setColor(0xFFA78BFA.toInt())
-                cornerRadius = 12 * dp
-            }
-            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            setTextColor(ObsidianGlass.TEXT_PRIMARY)
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_ELEVATED,
+                border = ObsidianGlass.BORDER_SPECULAR,
+                radiusDp = 12f
+            )
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (8 * dp).toInt() }
+            ).apply { topMargin = (10 * dp).toInt() }
+            ObsidianGlass.attachTactilePress(this, radiusDp = 12f)
             setOnClickListener {
                 InkSettings.setAiGeminiKey(this@MainActivity, etGeminiKey.text?.toString().orEmpty())
                 InkSettings.setAiWorkerUrl(this@MainActivity, etWorkerUrl.text?.toString().orEmpty())
-                Toast.makeText(this@MainActivity, "InkGlass AI settings saved locally", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "AI settings saved locally", Toast.LENGTH_SHORT).show()
             }
         }
         aiCard.addView(etGeminiKey)
         aiCard.addView(etWorkerUrl)
         aiCard.addView(btnSaveAi)
         root.addView(aiCard)
+
+        val tipsCard = makeSectionCard(dp, topMarginDp = 0f, bottomMarginDp = 8f)
+        tipsCard.addView(makeSectionLabel("QUICK GESTURES", dp))
+        tipsCard.addView(TextView(this).apply {
+            text = listOf(
+                "\u2022 Tap DRAW / SCROLL pill for instant app passthrough",
+                "\u2022 Tap Color Dot for live stroke width & opacity sliders",
+                "\u2022 Hold stroke end 0.4s to snap straight lines, arrows, or shapes",
+                "\u2022 Long-press Edge Orb to toggle Draw/Scroll silently"
+            ).joinToString("\n")
+            textSize = 12.2f
+            setLineSpacing(6f, 1.0f)
+            setTextColor(ObsidianGlass.TEXT_MUTED)
+        })
+        root.addView(tipsCard)
 
         scroll.addView(root)
         setContentView(scroll)
@@ -333,29 +293,97 @@ class MainActivity : Activity() {
         val a11yBound = bindState == InkAccessibilityService.BindState.BOUND
 
         statusBadge.text = when {
-            a11yBound && saw -> "●  All Pro Systems Active (Simultaneous S Pen + Finger Scroll + Composite Shot)"
-            a11yBound -> "●  Accessibility Pro Active (Trusted Overlay + Composite Shot Ready)"
+            a11yBound && saw -> "All pro systems active — S Pen split, trusted overlay & composite capture ready."
+            a11yBound -> "Accessibility service active — trusted overlay & composite capture ready."
             bindState == InkAccessibilityService.BindState.ENABLED_NOT_BOUND ->
-                "●  Accessibility Enabled — Waiting for Android to bind (toggle off/on in Installed Apps if stuck)"
-            saw -> "●  Overlay Ready · Enable Accessibility (Installed Apps → InkGlass) for S Pen Split"
-            else -> "●  Tap Overlay Permission or Enable A11y Pro below to unlock screen writing"
+                "Accessibility enabled — waiting for Android to bind (toggle off/on in Installed Apps if stalled)."
+            saw -> "Overlay ready — enable InkGlass in Accessibility > Installed Apps for S Pen split."
+            else -> "Grant Overlay or Accessibility below to start writing over any app."
         }
 
-        stylePill(overlayPill, if (saw) "✓ Overlay Ready" else "Grant Overlay", saw)
+        stylePill(overlayPill, if (saw) "● Overlay Ready" else "Grant Overlay", saw)
         val a11yLabel = when (bindState) {
-            InkAccessibilityService.BindState.BOUND -> "✓ A11y Pro Active"
-            InkAccessibilityService.BindState.ENABLED_NOT_BOUND -> "⟳ A11y Rebinding…"
-            InkAccessibilityService.BindState.DISABLED -> "Enable A11y Pro"
+            InkAccessibilityService.BindState.BOUND -> "● A11y Active"
+            InkAccessibilityService.BindState.ENABLED_NOT_BOUND -> "◐ A11y Rebinding"
+            InkAccessibilityService.BindState.DISABLED -> "Enable A11y"
         }
         stylePill(a11yPill, a11yLabel, a11yBound)
+    }
+
+    private fun makeSectionCard(dp: Float, topMarginDp: Float, bottomMarginDp: Float): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (15 * dp).toInt(), (16 * dp).toInt(), (15 * dp).toInt())
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_SURFACE,
+                border = ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 18f
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (topMarginDp * dp).toInt()
+                bottomMargin = (bottomMarginDp * dp).toInt()
+            }
+        }
+    }
+
+    private fun makeSectionLabel(text: String, dp: Float, color: Int = ObsidianGlass.TEXT_MUTED): TextView {
+        return TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            letterSpacing = 0.08f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(color)
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        }
+    }
+
+    private fun makeStyledCheckBox(label: String, checked: Boolean, dp: Float, onChanged: (Boolean) -> Unit): CheckBox {
+        return CheckBox(this).apply {
+            text = label
+            textSize = 13f
+            setTextColor(ObsidianGlass.TEXT_PRIMARY)
+            buttonTintList = ColorStateList.valueOf(ObsidianGlass.ACCENT_ICE)
+            isChecked = checked
+            setPadding((6 * dp).toInt(), (6 * dp).toInt(), 0, (6 * dp).toInt())
+            setOnCheckedChangeListener { _, isChecked -> onChanged(isChecked) }
+        }
+    }
+
+    private fun makeStyledInput(hintText: String, initial: String, inputTypeFlags: Int, dp: Float): EditText {
+        return EditText(this).apply {
+            hint = hintText
+            setText(initial)
+            setTextColor(ObsidianGlass.TEXT_PRIMARY)
+            setHintTextColor(0xFF64748B.toInt())
+            textSize = 12.5f
+            isSingleLine = true
+            inputType = inputTypeFlags
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_DEEP,
+                border = ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 11f
+            )
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
     }
 
     private fun makeStatusPill(dp: Float, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             textSize = 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+            setPadding((12 * dp).toInt(), (9 * dp).toInt(), (12 * dp).toInt(), (9 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            ObsidianGlass.attachTactilePress(this, radiusDp = 12f)
             setOnClickListener { onClick() }
         }
     }
@@ -363,12 +391,14 @@ class MainActivity : Activity() {
     private fun stylePill(tv: TextView, label: String, active: Boolean) {
         val dp = resources.displayMetrics.density
         tv.text = label
-        tv.setTextColor(if (active) 0xFF34D399.toInt() else 0xFFFACC15.toInt())
-        tv.background = GradientDrawable().apply {
-            setColor(if (active) 0x1A34D399 else 0x1AFACC15)
-            cornerRadius = 12 * dp
-            setStroke((1 * dp).toInt(), if (active) 0x5534D399 else 0x55FACC15)
-        }
+        val col = if (active) ObsidianGlass.SEMANTIC_EMERALD else ObsidianGlass.SEMANTIC_AMBER
+        tv.setTextColor(col)
+        tv.background = ObsidianGlass.surface(
+            dp = dp,
+            fill = if (active) 0x1A34D399 else 0x1AF59E0B,
+            border = if (active) 0x4D34D399 else 0x4DF59E0B,
+            radiusDp = 12f
+        )
     }
 
     private fun launchOverlay(glassPad: Boolean) {
@@ -409,25 +439,28 @@ class MainActivity : Activity() {
     ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (16 * dp).toInt())
-            background = GradientDrawable().apply {
-                setColor(bgHex)
-                cornerRadius = 18 * dp
-                setStroke((1.2f * dp).toInt(), strokeHex)
-            }
+            setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = bgHex,
+                border = strokeHex,
+                radiusDp = 18f,
+                strokeDp = 1f
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (14 * dp).toInt() }
+            ).apply { bottomMargin = (12 * dp).toInt() }
+            ObsidianGlass.attachTactilePress(this, radiusDp = 18f)
             addView(TextView(context).apply {
                 text = title
-                textSize = 16.5f
+                textSize = 16f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(titleColor)
             })
             addView(TextView(context).apply {
                 text = subtitle
-                textSize = 12f
+                textSize = 12.2f
                 setTextColor(subColor)
                 setPadding(0, (3 * dp).toInt(), 0, 0)
             })

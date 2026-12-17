@@ -2,6 +2,14 @@
 
 All notable changes to **InkGlass** live here.
 
+## [8.0.0] - 2026-12-17
+### Changed
+- **Obsidian Glass Flagship UI Overhaul (`GlassControls.kt`, `MainActivity.kt`, `AiResultSheetView.kt`, `AiHtmlMathRenderer.kt`, `ZoomBoxStripView.kt`, `DualWindowOverlayHost.kt`, `styles.xml`):**
+  - Introduced unified `ObsidianGlass` OLED design tokens (`#0B0D12` / `#131720` / `#1B212E`, `1dp` specular hairline borders, restrained `#38BDF8` cobalt-ice active indicators, and 120Hz tactile press feedback).
+  - Rebuilt `MainActivity` Control Center from the ground up — eliminated all broken encoding/mojibake glyphs and stale `v6.5` copy, replacing raw checkboxes/inputs with clean OLED cards, tactile CTAs, and live Readiness pills.
+  - Refined AI Studio sheet with a centered top drag pill, executive 1-row header, unified pill-shaped follow-up bar (`Mic` + borderless input + `Send`), `52dp` frosted Obsidian Orb, and publication-grade OLED dark editorial KaTeX CSS (preserving 100% of `v7.1.0` software-composited WebView + non-blocking KaTeX loader + `BadTokenException` fixes).
+  - Replaced loud neon dock/popover/Zoom-Box borders with subtle Obsidian Glass specular hairlines.
+
 ## [7.1.0] - 2026-12-17
 ### Fixed
 - **Eliminated AI Studio Freeze / Deadlock (`DualWindowOverlayHost.kt`):** Restored matching `windowType` on `AiResultSheetView` so `wm.addView()` never throws `BadTokenException` or opens behind the Accessibility drawing canvas on Android 12-17.

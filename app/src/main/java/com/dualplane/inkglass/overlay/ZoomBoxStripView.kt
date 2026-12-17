@@ -58,9 +58,9 @@ class ZoomBoxStripView(
     init {
         orientation = VERTICAL
         background = GradientDrawable().apply {
-            setColor(0xF50B1220.toInt())
-            cornerRadii = floatArrayOf(18 * dp, 18 * dp, 18 * dp, 18 * dp, 0f, 0f, 0f, 0f)
-            setStroke((1.2f * dp).toInt(), 0x8838BDF8.toInt())
+            setColor(ObsidianGlass.BG_GLASS_PANEL)
+            cornerRadii = floatArrayOf(20 * dp, 20 * dp, 20 * dp, 20 * dp, 0f, 0f, 0f, 0f)
+            setStroke((1f * dp).toInt(), ObsidianGlass.BORDER_SUBTLE)
         }
         elevation = 16 * dp
 

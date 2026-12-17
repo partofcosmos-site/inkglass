@@ -440,7 +440,7 @@ class DualWindowOverlayHost(
         if (::edgePeekView.isInitialized) {
             val accent = if (isPassthrough) modePill.mode.color else canvasView.activeColor
             edgePeekView.background = GradientDrawable().apply {
-                setColor(0xCC070D1A.toInt())
+                setColor(0xE60B0D12.toInt())
                 cornerRadius = 10 * dp
                 setStroke((1.6f * dp).toInt(), accent)
             }
@@ -588,9 +588,9 @@ class DualWindowOverlayHost(
             visibility = View.GONE
             setTextColor(0xFFE2E8F0.toInt())
             background = GradientDrawable().apply {
-                setColor(0xE60B1220.toInt())
+                setColor(ObsidianGlass.BG_GLASS_PANEL)
                 cornerRadius = 14 * dp
-                setStroke((1.2f * dp).toInt(), 0xAA38BDF8.toInt())
+                setStroke((1f * dp).toInt(), ObsidianGlass.BORDER_SUBTLE)
             }
             setOnTouchListener { _, ev ->
                 when (ev.actionMasked) {
@@ -622,8 +622,8 @@ class DualWindowOverlayHost(
             setTextColor(0xFF38BDF8.toInt())
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xE60B1220.toInt())
-                setStroke((1.2f * dp).toInt(), 0xAA38BDF8.toInt())
+                setColor(ObsidianGlass.BG_GLASS_PANEL)
+                setStroke((1f * dp).toInt(), ObsidianGlass.BORDER_SUBTLE)
             }
             setOnTouchListener { _, ev ->
                 when (ev.actionMasked) {
@@ -863,8 +863,8 @@ class DualWindowOverlayHost(
             visibility = View.GONE
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xE8070D1A.toInt())
-                setStroke((1.8f * dp).toInt(), 0xCC38BDF8.toInt())
+                setColor(ObsidianGlass.BG_GLASS_DOCK)
+                setStroke((1.1f * dp).toInt(), ObsidianGlass.BORDER_SPECULAR)
             }
             elevation = 14 * dp
             layoutParams = FrameLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt())
@@ -884,7 +884,7 @@ class DualWindowOverlayHost(
             setTextColor(0xFF38BDF8.toInt())
             visibility = View.GONE
             background = GradientDrawable().apply {
-                setColor(0xCC070D1A.toInt())
+                setColor(0xE60B0D12.toInt())
                 cornerRadius = 10 * dp
                 setStroke((1.6f * dp).toInt(), 0xCC38BDF8.toInt())
             }
@@ -908,9 +908,9 @@ class DualWindowOverlayHost(
             orientation = LinearLayout.VERTICAL
             setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
             background = GradientDrawable().apply {
-                setColor(0xEB070D1A.toInt())
+                setColor(ObsidianGlass.BG_GLASS_DOCK)
                 cornerRadius = 20 * dp
-                setStroke((1.15f * dp).toInt(), 0x6638BDF8)
+                setStroke((1f * dp).toInt(), ObsidianGlass.BORDER_SUBTLE)
             }
             elevation = 16 * dp
         }
@@ -1342,7 +1342,7 @@ class DualWindowOverlayHost(
             setColor(alphaBg)
             if (isGlassPad) {
                 cornerRadius = 20 * dp
-                setStroke((1.8f * dp).toInt(), 0xCC38BDF8.toInt())
+                setStroke((1.1f * dp).toInt(), ObsidianGlass.BORDER_SPECULAR)
             }
         }
         if (Build.VERSION.SDK_INT >= 31) {
