@@ -22,36 +22,85 @@ import kotlin.math.roundToInt
 /**
  * Stateless HTTP/2 + SSE Circle-to-Solve AI client (Zero WebSockets, Zero SDK bloat).
  *
- * v6.7.0:
- * - Removed deprecated gemini-2.5-flash (HTTP 404) from cascade; active Gemini 3 cascade
- * - Stronger anti-LaTeX-slop SYSTEM_PROMPT + raw streaming passthrough to MathMarkdownFormatter
- * - Instant cancellation via HttpURLConnection.disconnect() on cached thread pool
- * - Thinking-part filtering + maxOutputTokens=4096 + empty-response failover
- * - Multi-key round-robin across PersonalKeyVault + user key
+ * v6.8.0:
+ * - 3 Brain Tiers: NEON (Gemini-4-Hydrogen + high-IQ failover), DEEP (thinkingBudget=4096 + self-verify),
+ *   and FAST (instant Gemini 3 Flash streaming).
+ * - Publication-grade LaTeX ($...$ / $$...$$) output paired with AiHtmlMathRenderer (KaTeX WebView).
+ * - Multi-key round-robin across PersonalKeyVault + user key with instant HTTP 404/429 failover.
  */
 object InkAiClient {
+
+    enum class BrainTier(
+        val label: String,
+        val accentColor: Int,
+        val thinkingBudget: Int,
+        val maxOutputTokens: Int,
+        val models: List<String>
+    ) {
+        NEON(
+            label = "\u2726 Neon",
+            accentColor = 0xFF38BDF8.toInt(),
+            thinkingBudget = 2048,
+            maxOutputTokens = 8192,
+            models = listOf(
+                "gemini-4-hydrogen",
+                "gemini-3-flash-preview",
+                "gemini-3.1-flash-lite",
+                "gemini-flash-latest"
+            )
+        ),
+        DEEP(
+            label = "\uD83E\uDDE0 Deep",
+            accentColor = 0xFFA78BFA.toInt(),
+            thinkingBudget = 4096,
+            maxOutputTokens = 8192,
+            models = listOf(
+                "gemini-3-flash-preview",
+                "gemini-4-hydrogen",
+                "gemini-3.1-flash-lite",
+                "gemini-flash-latest"
+            )
+        ),
+        FAST(
+            label = "\u26A1 Fast",
+            accentColor = 0xFF34D399.toInt(),
+            thinkingBudget = 512,
+            maxOutputTokens = 4096,
+            models = listOf(
+                "gemini-3-flash-preview",
+                "gemini-3.1-flash-lite",
+                "gemini-3.5-flash-lite",
+                "gemini-flash-latest"
+            )
+        );
+
+        fun next(): BrainTier = when (this) {
+            NEON -> DEEP
+            DEEP -> FAST
+            FAST -> NEON
+        }
+    }
 
     private val executor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val keyCursor = AtomicInteger(0)
 
-    private val GEMINI_CASCADE = listOf(
-        "gemini-3-flash-preview",
-        "gemini-3.1-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-flash-latest"
-    )
-
     private fun redactSecrets(msg: String): String =
         msg.replace(Regex("(key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
 
-    private const val SYSTEM_PROMPT =
-        "You are InkGlass STEM AI. The user circled, highlighted, or handwrote on their Android screen. " +
-        "Lead immediately with the exact final answer or core insight, then crisp step-by-step reasoning. " +
-        "IMPORTANT FORMATTING RULE: Unless the user explicitly asks for LaTeX, NEVER output raw LaTeX commands " +
-        "(\\frac, \\left, \\right, \\mathbf, \\text, \\, ) or $ / $$ delimiters. Instead, write clean plain Unicode math " +
-        "(e.g. x\u00B3/3, \u221A(x + 1), \u222B\u2080\u00B3 x\u00B2 dx = 9, \u03C0, \u2264, \u2265, \u2260, \u00D7, \u00F7, \u00B1, \u03B8, \u0394, \u2192) " +
-        "and concise bullet/numbered steps with **bold** for key results so it renders cleanly in a compact overlay card."
+    private fun buildSystemPrompt(tier: BrainTier): String {
+        val rigor = when (tier) {
+            BrainTier.NEON, BrainTier.DEEP ->
+                "Before writing your final answer, rigorously verify every algebraic sign, unit, boundary condition, and edge case. "
+            BrainTier.FAST ->
+                "Be ultra-concise and direct. "
+        }
+        return "You are InkGlass STEM AI. The user circled, highlighted, or handwrote on their Android screen. " +
+            rigor +
+            "Lead immediately with the exact final answer or core insight, then clean step-by-step reasoning. " +
+            "Format math using clean standard LaTeX (\$...\$ for inline math and \$\$...\$\$ for display equations) " +
+            "and use crisp Markdown (**bold** for key results, numbered steps, bullets, or compact tables) so KaTeX renders it with textbook clarity."
+    }
 
     class StreamHandle {
         @Volatile var cancelled: Boolean = false
@@ -67,7 +116,7 @@ object InkAiClient {
         }
     }
 
-    fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1600, quality: Int = 84): String {
+    fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1600, quality: Int = 86): String {
         val w = bitmap.width
         val h = bitmap.height
         val longest = max(w, h)
@@ -95,6 +144,7 @@ object InkAiClient {
         context: Context,
         compositeBitmap: Bitmap,
         userPrompt: String,
+        tier: BrainTier = if (PersonalKeyVault.isDeviceAuthorized()) BrainTier.NEON else BrainTier.FAST,
         onDelta: (delta: String, fullRawText: String) -> Unit,
         onComplete: (fullRawText: String, modelUsed: String) -> Unit,
         onError: (message: String) -> Unit
@@ -122,6 +172,8 @@ object InkAiClient {
             return handle
         }
 
+        val systemPrompt = buildSystemPrompt(tier)
+
         executor.execute {
             try {
                 val b64Jpeg = downscaleAndEncodeJpeg(bitmapCopy)
@@ -129,18 +181,28 @@ object InkAiClient {
                 if (handle.cancelled) return@execute
 
                 if (workerUrl.isNotBlank()) {
-                    val ok = streamViaWorker(workerUrl, keyChain.firstOrNull().orEmpty(), b64Jpeg, userPrompt, handle, onDelta, onComplete)
+                    val ok = streamViaWorker(workerUrl, keyChain.firstOrNull().orEmpty(), systemPrompt, b64Jpeg, userPrompt, handle, onDelta, onComplete)
                     if (ok || handle.cancelled) return@execute
                 }
 
                 if (keyChain.isNotEmpty()) {
                     var lastErr = "Gemini request failed"
                     val startIdx = (keyCursor.getAndIncrement() and 0x7FFFFFFF) % keyChain.size
-                    for (model in GEMINI_CASCADE) {
+                    for (model in tier.models) {
                         for (attempt in keyChain.indices) {
                             if (handle.cancelled) return@execute
                             val slotIdx = (startIdx + attempt) % keyChain.size
-                            val err = streamViaGeminiDirect(keyChain[slotIdx], model, b64Jpeg, userPrompt, handle, onDelta, onComplete)
+                            val err = streamViaGeminiDirect(
+                                apiKey = keyChain[slotIdx],
+                                model = model,
+                                systemPrompt = systemPrompt,
+                                tier = tier,
+                                b64Jpeg = b64Jpeg,
+                                prompt = userPrompt,
+                                handle = handle,
+                                onDelta = onDelta,
+                                onComplete = onComplete
+                            )
                             if (err == null) return@execute
                             if (handle.cancelled) return@execute
                             lastErr = "$model (key ${slotIdx + 1}/${keyChain.size}): ${redactSecrets(err)}"
@@ -165,6 +227,7 @@ object InkAiClient {
     private fun streamViaWorker(
         workerUrl: String,
         bearerOrKey: String,
+        systemPrompt: String,
         b64Jpeg: String,
         prompt: String,
         handle: StreamHandle,
@@ -175,8 +238,8 @@ object InkAiClient {
         return try {
             conn = (URL(workerUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 30_000
+                connectTimeout = 8_000
+                readTimeout = 35_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "text/event-stream")
@@ -187,7 +250,7 @@ object InkAiClient {
             handle.activeConn = conn
             val payload = JSONObject().apply {
                 put("prompt", prompt)
-                put("system", SYSTEM_PROMPT)
+                put("system", systemPrompt)
                 put("image_base64", b64Jpeg)
                 put("mime_type", "image/jpeg")
             }
@@ -242,6 +305,8 @@ object InkAiClient {
     private fun streamViaGeminiDirect(
         apiKey: String,
         model: String,
+        systemPrompt: String,
+        tier: BrainTier,
         b64Jpeg: String,
         prompt: String,
         handle: StreamHandle,
@@ -253,8 +318,8 @@ object InkAiClient {
             val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 30_000
+                connectTimeout = 8_000
+                readTimeout = 35_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
@@ -262,7 +327,7 @@ object InkAiClient {
 
             val body = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT)))
+                    put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
                 })
                 put("contents", JSONArray().put(JSONObject().apply {
                     put("role", "user")
@@ -276,10 +341,10 @@ object InkAiClient {
                 }))
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
-                    put("maxOutputTokens", 4096)
-                    if (model.contains("gemini-3")) {
+                    put("maxOutputTokens", tier.maxOutputTokens)
+                    if (model.contains("gemini-3") && !model.contains("lite")) {
                         put("thinkingConfig", JSONObject().apply {
-                            put("thinkingBudget", 512)
+                            put("thinkingBudget", tier.thinkingBudget)
                         })
                     }
                 })

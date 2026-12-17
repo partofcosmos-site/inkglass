@@ -2,13 +2,18 @@ package com.dualplane.inkglass.overlay
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.content.Intent
 import android.os.Bundle
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.MediaStore
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -20,6 +25,9 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -27,19 +35,24 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.dualplane.inkglass.ai.AiHtmlMathRenderer
 import com.dualplane.inkglass.ai.InkAiClient
 import com.dualplane.inkglass.ai.MathMarkdownFormatter
 import com.dualplane.inkglass.ai.PersonalKeyVault
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
 /**
- * InkGlass v6.7.0 - 3-State Draggable Ink-Native AI Studio.
+ * InkGlass v6.8.0 - God-Tier KaTeX WebView + 3-Brain (Neon/Deep/Fast) + Screenshotable AI Studio.
  *
- * v6.7.0 Upgrade:
- * - Rich Spannable Markdown & recursive LaTeX-to-Unicode rendering via MathMarkdownFormatter
- * - Mode-aware LaTeX preservation: Clean LaTeX / To LaTeX preserves copy-ready LaTeX verbatim
- * - Clean TTS sanitizer so spoken readouts never stumble on LaTeX symbols or Markdown
+ * Upgrades:
+ * - Real KaTeX 0.16.11 HTML5 WebView math & Markdown typesetter (stacked fractions, tall brackets,
+ *   integrals, matrices, tables, code blocks, zero floating brackets) with 100% offline CSS fallback.
+ * - 1-tap Brain Tier pill in header: ✦ Neon (Gemini-4-Hydrogen + high-IQ failover) / 🧠 Deep / ⚡ Fast.
+ * - 1-tap Shot button in footer: saves a crisp PNG of the entire AI card directly to Pictures/InkGlass.
+ * - Rendered inside TYPE_APPLICATION_OVERLAY so Samsung One UI / Android system screenshots capture it natively.
  */
 class AiResultSheetView(
     context: Context,
@@ -94,7 +107,7 @@ class AiResultSheetView(
             label = "\u2211 Clean LaTeX",
             accentColor = 0xFF38BDF8.toInt(),
             prompt = "Transcribe all handwritten math, equations, formulas, or diagrams cleanly into copy-ready LaTeX " +
-                "in a fenced ```latex block, followed by a clean plain Unicode preview."
+                "inside a fenced ```latex code block, and also show the rendered equations cleanly below."
         ),
         StudioMode(
             id = "summarize",
@@ -124,25 +137,34 @@ class AiResultSheetView(
         QuickFollowUp("Why?", "Why is that true? Prove or justify the key step clearly."),
         QuickFollowUp("Practice Q", "Give me 1 similar practice problem to test myself (no answer yet)."),
         QuickFollowUp("Check Units", "Verify all units, dimensions, signs, and edge cases in my work."),
-        QuickFollowUp("To LaTeX", "Output the key equations from this answer as clean copy-ready LaTeX.")
+        QuickFollowUp("To LaTeX", "Output the key equations from this answer as clean copy-ready LaTeX inside a ```latex block.")
     )
 
     private val dp = context.resources.displayMetrics.density
     private var currentBitmap: Bitmap = capturedBitmap
     private var sheetState: SheetState = SheetState.FULL
+    private var brainTier: InkAiClient.BrainTier =
+        if (PersonalKeyVault.isDeviceAuthorized()) InkAiClient.BrainTier.NEON else InkAiClient.BrainTier.FAST
 
     private val orbView: TextView
     private val panelContainer: LinearLayout
     private val headerBar: LinearLayout
     private val titleLabel: TextView
+    private val brainBtn: TextView
     private val statusLabel: TextView
     private val recheckBtn: TextView
     private val pinBtn: TextView
     private val minBtn: TextView
     private val closeBtn: TextView
     private val modeScroll: HorizontalScrollView
-    private val scrollView: ScrollView
-    private val resultView: TextView
+    private val bodyHost: FrameLayout
+    private var mathWebView: WebView? = null
+    private var webViewReady = false
+    private var pendingHtmlRaw: String? = null
+    private var pendingPreserveLatex = false
+    private var lastJsPushMs = 0L
+    private var fallbackScrollView: ScrollView? = null
+    private var fallbackTextView: TextView? = null
     private val quickFollowScroll: HorizontalScrollView
     private val followRow: LinearLayout
     private val followUpInput: EditText
@@ -156,7 +178,6 @@ class AiResultSheetView(
     private var lastTag: String = modes.first().label
     private var activeHandle: InkAiClient.StreamHandle? = null
     private var latestRawText: String = ""
-    private var latestPlainText: String = ""
     private var turnCount = 0
 
     private var tts: TextToSpeech? = null
@@ -170,7 +191,7 @@ class AiResultSheetView(
     init {
         isFocusableInTouchMode = true
         val screenH = context.resources.displayMetrics.heightPixels
-        val bodyHeightPx = (screenH * 0.26f).toInt().coerceIn((130 * dp).toInt(), (215 * dp).toInt())
+        val bodyHeightPx = (screenH * 0.30f).toInt().coerceIn((165 * dp).toInt(), (290 * dp).toInt())
 
         // === 1. MINIMIZED FLOATING AI ORB (48dp draggable bubble) ===
         orbView = TextView(context).apply {
@@ -194,7 +215,7 @@ class AiResultSheetView(
         panelContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(0xF70B1220.toInt())
+                setColor(0xFA0B1220.toInt())
                 cornerRadius = 20 * dp
                 setStroke((1.3f * dp).toInt(), 0x99A78BFA.toInt())
             }
@@ -203,24 +224,44 @@ class AiResultSheetView(
         }
         addView(panelContainer)
 
-        // Row 1: Isolated Drag Handle + Guaranteed Visible Action Pills
+        // Row 1: Drag Handle + Brain Tier Pill + Re-Check / Pin / Min / Close
         headerBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
         titleLabel = TextView(context).apply {
-            text = "\u2726 Ink AI Studio"
-            textSize = 13.5f
+            text = "\u2726 AI Studio"
+            textSize = 13f
             setTextColor(0xFFE9D5FF.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
+            setPadding(0, (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             attachDraggableHeaderTouch(this)
         }
         headerBar.addView(titleLabel)
+
+        brainBtn = TextView(context).apply {
+            textSize = 10.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minHeight = (28 * dp).toInt()
+            setPadding((8 * dp).toInt(), (3 * dp).toInt(), (8 * dp).toInt(), (3 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = (5 * dp).toInt()
+            }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                brainTier = brainTier.next()
+                refreshBrainBtnStyle()
+                Toast.makeText(context, "Brain: ${brainTier.label}", Toast.LENGTH_SHORT).show()
+                runPrompt(lastPrompt, lastTag, preserveRawLatexForRun)
+            }
+        }
+        refreshBrainBtnStyle()
+        headerBar.addView(brainBtn)
 
         recheckBtn = TextView(context).apply {
             text = "\u21BB"
@@ -228,15 +269,15 @@ class AiResultSheetView(
             setTextColor(0xFF0B1220.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
-            minWidth = (34 * dp).toInt()
-            minHeight = (30 * dp).toInt()
+            minWidth = (32 * dp).toInt()
+            minHeight = (28 * dp).toInt()
             background = GradientDrawable().apply {
                 setColor(0xFF34D399.toInt())
                 cornerRadius = 9 * dp
             }
-            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = (5 * dp).toInt()
+                rightMargin = (4 * dp).toInt()
             }
             visibility = if (onRecapture != null) View.VISIBLE else View.GONE
             setOnClickListener {
@@ -248,20 +289,20 @@ class AiResultSheetView(
 
         pinBtn = TextView(context).apply {
             text = "Pin"
-            textSize = 11f
+            textSize = 10.5f
             setTextColor(0xFFE2E8F0.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
-            minWidth = (38 * dp).toInt()
-            minHeight = (30 * dp).toInt()
+            minWidth = (34 * dp).toInt()
+            minHeight = (28 * dp).toInt()
             background = GradientDrawable().apply {
                 setColor(0xFF1E293B.toInt())
                 cornerRadius = 9 * dp
                 setStroke((1 * dp).toInt(), 0x6638BDF8.toInt())
             }
-            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = (5 * dp).toInt()
+                rightMargin = (4 * dp).toInt()
             }
             visibility = if (onStateChange != null) View.VISIBLE else View.GONE
             setOnClickListener {
@@ -277,16 +318,16 @@ class AiResultSheetView(
             setTextColor(0xFF38BDF8.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
-            minWidth = (34 * dp).toInt()
-            minHeight = (30 * dp).toInt()
+            minWidth = (30 * dp).toInt()
+            minHeight = (28 * dp).toInt()
             background = GradientDrawable().apply {
                 setColor(0xFF1E293B.toInt())
                 cornerRadius = 9 * dp
                 setStroke((1 * dp).toInt(), 0x66A78BFA.toInt())
             }
-            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            setPadding((6 * dp).toInt(), (3 * dp).toInt(), (6 * dp).toInt(), (3 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = (5 * dp).toInt()
+                rightMargin = (4 * dp).toInt()
             }
             visibility = if (onStateChange != null) View.VISIBLE else View.GONE
             setOnClickListener {
@@ -298,18 +339,18 @@ class AiResultSheetView(
 
         closeBtn = TextView(context).apply {
             text = "\u2715"
-            textSize = 14f
+            textSize = 13.5f
             setTextColor(0xFFFDA4AF.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
-            minWidth = (36 * dp).toInt()
-            minHeight = (30 * dp).toInt()
+            minWidth = (32 * dp).toInt()
+            minHeight = (28 * dp).toInt()
             background = GradientDrawable().apply {
                 setColor(0x44FB7185.toInt())
                 cornerRadius = 9 * dp
                 setStroke((1 * dp).toInt(), 0x99FB7185.toInt())
             }
-            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 dismissSelf()
@@ -318,10 +359,10 @@ class AiResultSheetView(
         headerBar.addView(closeBtn)
         panelContainer.addView(headerBar)
 
-        // Row 2: Ellipsized status subtitle (never collides with header buttons!)
+        // Row 2: Ellipsized status subtitle
         val vaultCount = PersonalKeyVault.activeKeyCount()
         statusLabel = TextView(context).apply {
-            text = if (vaultCount > 0) "Vault Ready ($vaultCount keys)" else "Ready"
+            text = if (vaultCount > 0) "${brainTier.label} \u00B7 Vault Ready ($vaultCount keys)" else "Ready"
             textSize = 10.5f
             setTextColor(0xFF94A3B8.toInt())
             isSingleLine = true
@@ -335,7 +376,7 @@ class AiResultSheetView(
         modeScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (6 * dp).toInt()
+                topMargin = (5 * dp).toInt()
             }
         }
         val chipRow = LinearLayout(context).apply {
@@ -347,7 +388,7 @@ class AiResultSheetView(
                 text = mode.label
                 textSize = 11.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setPadding((11 * dp).toInt(), (6 * dp).toInt(), (11 * dp).toInt(), (6 * dp).toInt())
+                setPadding((11 * dp).toInt(), (5 * dp).toInt(), (11 * dp).toInt(), (5 * dp).toInt())
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     if (idx > 0) leftMargin = (6 * dp).toInt()
                 }
@@ -363,27 +404,20 @@ class AiResultSheetView(
         panelContainer.addView(modeScroll)
         refreshModeChipStyles()
 
-        // Scrollable streaming answer body
-        scrollView = ScrollView(context).apply {
+        // Answer Body Host: Hardware-accelerated KaTeX WebView (with native TextView fallback)
+        bodyHost = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, bodyHeightPx).apply {
-                topMargin = (8 * dp).toInt()
+                topMargin = (7 * dp).toInt()
             }
         }
-        resultView = TextView(context).apply {
-            text = "Analyzing your screen & handwritten ink\u2026"
-            textSize = 13.5f
-            setTextColor(0xFFF1F5F9.toInt())
-            setLineSpacing(0f, 1.32f)
-            setTextIsSelectable(true)
-        }
-        scrollView.addView(resultView)
-        panelContainer.addView(scrollView)
+        initAnswerRenderer()
+        panelContainer.addView(bodyHost)
 
         // 1-Tap Zero-Keyboard Smart Follow-Up Pills
         quickFollowScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (7 * dp).toInt()
+                topMargin = (6 * dp).toInt()
             }
         }
         val quickRow = LinearLayout(context).apply {
@@ -419,7 +453,7 @@ class AiResultSheetView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (7 * dp).toInt()
+                topMargin = (6 * dp).toInt()
             }
         }
         followUpInput = EditText(context).apply {
@@ -485,24 +519,27 @@ class AiResultSheetView(
         })
         panelContainer.addView(followRow)
 
-        // Footer actions: Copy | Read | Retry | Close
+        // Footer actions: Copy | Shot | Read | Retry | Close
         footerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (7 * dp).toInt()
+                topMargin = (6 * dp).toInt()
             }
         }
 
         val copyBtn = makeActionBtn("Copy", 0xFF38BDF8.toInt()) {
             val txt = if (preserveRawLatexForRun) {
-                latestRawText.ifBlank { resultView.text.toString() }
+                latestRawText
             } else {
-                latestPlainText.ifBlank { resultView.text.toString() }
+                MathMarkdownFormatter.toReadablePlainText(latestRawText, preserveRawLatex = false)
             }
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("InkGlass AI", txt))
             Toast.makeText(context, "Copied AI answer", Toast.LENGTH_SHORT).show()
+        }
+        val shotBtn = makeActionBtn("Shot", 0xFFFBBF24.toInt()) {
+            captureCardPng()
         }
         ttsBtn = makeActionBtn("Read", 0xFFA78BFA.toInt()) {
             ttsEnabled = !ttsEnabled
@@ -511,7 +548,7 @@ class AiResultSheetView(
                 runCatching { tts?.stop() }
             } else {
                 spokenOffset = 0
-                speakNewSentences(latestRawText.ifBlank { resultView.text.toString() }, flushFirst = true, flushTail = true)
+                speakNewSentences(latestRawText, flushFirst = true, flushTail = true)
             }
         }
         val retryBtn = makeActionBtn("Retry", 0xFF34D399.toInt()) {
@@ -522,12 +559,15 @@ class AiResultSheetView(
         }
 
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val gap = (5 * dp).toInt()
         footerRow.addView(copyBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams((6 * dp).toInt(), 1))
+        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
+        footerRow.addView(shotBtn, lp)
+        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
         footerRow.addView(ttsBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams((6 * dp).toInt(), 1))
+        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
         footerRow.addView(retryBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams((6 * dp).toInt(), 1))
+        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
         footerRow.addView(footerCloseBtn, lp)
         panelContainer.addView(footerRow)
 
@@ -540,6 +580,132 @@ class AiResultSheetView(
 
         // Auto-start with Circle & Solve
         selectMode(modes.first())
+    }
+
+    private fun initAnswerRenderer() {
+        val created = runCatching {
+            val wv = WebView(context.applicationContext).apply {
+                setBackgroundColor(0xFF0B1220.toInt())
+                isVerticalScrollBarEnabled = true
+                isHorizontalScrollBarEnabled = false
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    cacheMode = WebSettings.LOAD_DEFAULT
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    builtInZoomControls = false
+                    displayZoomControls = false
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        webViewReady = true
+                        pendingHtmlRaw?.let { raw ->
+                            pushToWebView(raw, pendingPreserveLatex, force = true)
+                        }
+                    }
+                }
+                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            }
+            wv.loadDataWithBaseURL(
+                "https://inkglass.local/",
+                AiHtmlMathRenderer.buildBaseHtml(),
+                "text/html",
+                "UTF-8",
+                null
+            )
+            mathWebView = wv
+            bodyHost.addView(wv)
+            true
+        }.getOrDefault(false)
+
+        if (!created) {
+            val tv = TextView(context).apply {
+                text = "Analyzing your screen & handwritten ink\u2026"
+                textSize = 13.5f
+                setTextColor(0xFFF1F5F9.toInt())
+                setLineSpacing(0f, 1.32f)
+                setTextIsSelectable(true)
+            }
+            val sv = ScrollView(context).apply {
+                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+                addView(tv)
+            }
+            fallbackTextView = tv
+            fallbackScrollView = sv
+            bodyHost.addView(sv)
+        }
+    }
+
+    private fun pushStatusToBody(msg: String) {
+        pendingHtmlRaw = null
+        val wv = mathWebView
+        if (wv != null && webViewReady) {
+            wv.evaluateJavascript(AiHtmlMathRenderer.buildStatusJs(msg), null)
+        } else {
+            fallbackTextView?.text = msg
+        }
+    }
+
+    private fun pushToWebView(raw: String, preserveRawLatex: Boolean, force: Boolean) {
+        pendingHtmlRaw = raw
+        pendingPreserveLatex = preserveRawLatex
+        val wv = mathWebView
+        if (wv != null) {
+            if (!webViewReady) return
+            val now = SystemClock.uptimeMillis()
+            if (!force && (now - lastJsPushMs) < 90L) return
+            lastJsPushMs = now
+            wv.evaluateJavascript(AiHtmlMathRenderer.buildRenderJs(raw, preserveRawLatex), null)
+        } else {
+            fallbackTextView?.text = MathMarkdownFormatter.renderToSpannable(raw, preserveRawLatex)
+            fallbackScrollView?.post { fallbackScrollView?.fullScroll(ScrollView.FOCUS_DOWN) }
+        }
+    }
+
+    private fun captureCardPng() {
+        val w = panelContainer.width
+        val h = panelContainer.height
+        if (w <= 0 || h <= 0) {
+            Toast.makeText(context, "Card not ready yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            panelContainer.draw(canvas)
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val fileName = "InkGlass_AI_$stamp.png"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/InkGlass")
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                resolver.openOutputStream(uri)?.use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newUri(resolver, "InkGlass AI Shot", uri))
+                Toast.makeText(context, "Saved AI Shot to Pictures/InkGlass", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Could not save AI Shot", Toast.LENGTH_SHORT).show()
+            }
+            bmp.recycle()
+        }.onFailure { err ->
+            Toast.makeText(context, "Shot failed: ${err.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshBrainBtnStyle() {
+        brainBtn.text = brainTier.label
+        brainBtn.setTextColor(0xFF0B1220.toInt())
+        brainBtn.background = GradientDrawable().apply {
+            setColor(brainTier.accentColor)
+            cornerRadius = 9 * dp
+        }
     }
 
     fun getCurrentState(): SheetState = sheetState
@@ -650,7 +816,7 @@ class AiResultSheetView(
     fun setState(newState: SheetState) {
         sheetState = newState
         val screenH = context.resources.displayMetrics.heightPixels
-        val fullBodyH = (screenH * 0.26f).toInt().coerceIn((130 * dp).toInt(), (215 * dp).toInt())
+        val fullBodyH = (screenH * 0.30f).toInt().coerceIn((165 * dp).toInt(), (290 * dp).toInt())
         when (newState) {
             SheetState.MINIMIZED -> {
                 panelContainer.visibility = View.GONE
@@ -660,36 +826,36 @@ class AiResultSheetView(
             SheetState.PINNED -> {
                 orbView.visibility = View.GONE
                 panelContainer.visibility = View.VISIBLE
-                alpha = 0.90f
+                alpha = 0.92f
                 pinBtn.text = "Full"
                 titleLabel.text = "\u2726 Pinned"
+                brainBtn.visibility = View.GONE
                 statusLabel.visibility = View.GONE
                 modeScroll.visibility = View.GONE
                 quickFollowScroll.visibility = View.GONE
                 followRow.visibility = View.GONE
                 footerRow.visibility = View.GONE
-                scrollView.layoutParams = (scrollView.layoutParams as LinearLayout.LayoutParams).apply {
-                    height = (120 * dp).toInt()
+                bodyHost.layoutParams = (bodyHost.layoutParams as LinearLayout.LayoutParams).apply {
+                    height = (135 * dp).toInt()
                     topMargin = (5 * dp).toInt()
                 }
-                resultView.textSize = 12f
             }
             SheetState.FULL -> {
                 orbView.visibility = View.GONE
                 panelContainer.visibility = View.VISIBLE
                 alpha = 1.0f
                 pinBtn.text = "Pin"
-                titleLabel.text = "\u2726 Ink AI Studio"
+                titleLabel.text = "\u2726 AI Studio"
+                brainBtn.visibility = View.VISIBLE
                 statusLabel.visibility = View.VISIBLE
                 modeScroll.visibility = View.VISIBLE
                 quickFollowScroll.visibility = View.VISIBLE
                 followRow.visibility = View.VISIBLE
                 footerRow.visibility = View.VISIBLE
-                scrollView.layoutParams = (scrollView.layoutParams as LinearLayout.LayoutParams).apply {
+                bodyHost.layoutParams = (bodyHost.layoutParams as LinearLayout.LayoutParams).apply {
                     height = fullBodyH
-                    topMargin = (8 * dp).toInt()
+                    topMargin = (7 * dp).toInt()
                 }
-                resultView.textSize = 13.5f
             }
         }
         onStateChange?.invoke(newState)
@@ -699,7 +865,7 @@ class AiResultSheetView(
         val recap = onRecapture ?: return
         statusLabel.text = "Capturing fresh ink\u2026"
         statusLabel.setTextColor(0xFF34D399.toInt())
-        val prevContext = latestPlainText.take(1400)
+        val prevContext = latestRawText.take(1400)
         recap.invoke { freshBitmap ->
             currentBitmap = freshBitmap
             val recheckPrompt = if (prevContext.isNotBlank()) {
@@ -727,7 +893,7 @@ class AiResultSheetView(
     private fun selectMode(mode: StudioMode) {
         activeModeId = mode.id
         refreshModeChipStyles()
-        runPrompt(mode.prompt, mode.label, preserveRawLatex = (mode.id == "latex"))
+        runPrompt(mode.prompt, mode.label, preserveRawLatex = false)
     }
 
     private fun submitFollowUp() {
@@ -738,14 +904,13 @@ class AiResultSheetView(
     }
 
     private fun submitFollowUpText(q: String, tag: String) {
-        val contextSnippet = latestPlainText.take(1600)
+        val contextSnippet = latestRawText.take(1600)
         val combinedPrompt = if (contextSnippet.isNotBlank()) {
             "Context from previous analysis of this same annotated screen:\n---\n$contextSnippet\n---\n\nUser follow-up request: $q\nAnswer directly, concisely, and accurately referencing both the image and prior analysis."
         } else {
             "User question about this annotated screen & handwritten ink: $q"
         }
-        val wantsLatex = tag.contains("LaTeX", ignoreCase = true) || q.contains("latex", ignoreCase = true)
-        runPrompt(combinedPrompt, tag, preserveRawLatex = wantsLatex)
+        runPrompt(combinedPrompt, tag, preserveRawLatex = false)
     }
 
     private fun runPrompt(prompt: String, tag: String, preserveRawLatex: Boolean) {
@@ -755,31 +920,26 @@ class AiResultSheetView(
         activeHandle?.cancel()
         runCatching { tts?.stop() }
         latestRawText = ""
-        latestPlainText = ""
         spokenOffset = 0
         turnCount++
         val vaultTag = PersonalKeyVault.activeKeyCount().let { if (it > 0) " \u00B7 Vault ${it}K" else "" }
-        statusLabel.text = "T$turnCount \u00B7 $tag\u2026$vaultTag"
-        statusLabel.setTextColor(0xFFA78BFA.toInt())
-        resultView.text = "Streaming $tag\u2026"
+        statusLabel.text = "T$turnCount \u00B7 ${brainTier.label} \u00B7 $tag\u2026$vaultTag"
+        statusLabel.setTextColor(brainTier.accentColor)
+        pushStatusToBody("Streaming $tag with ${brainTier.label}\u2026")
 
         activeHandle = InkAiClient.solveAsync(
             context = context,
             compositeBitmap = currentBitmap,
             userPrompt = prompt,
+            tier = brainTier,
             onDelta = { _, fullRaw ->
                 latestRawText = fullRaw
-                val rendered = MathMarkdownFormatter.renderToSpannable(fullRaw, preserveRawLatex = preserveRawLatex)
-                latestPlainText = rendered.toString()
-                resultView.text = rendered
-                scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
+                pushToWebView(fullRaw, preserveRawLatex, force = false)
                 if (ttsEnabled) speakNewSentences(fullRaw, flushFirst = false)
             },
             onComplete = { fullRaw, model ->
                 latestRawText = fullRaw
-                val rendered = MathMarkdownFormatter.renderToSpannable(fullRaw, preserveRawLatex = preserveRawLatex)
-                latestPlainText = rendered.toString()
-                resultView.text = rendered
+                pushToWebView(fullRaw, preserveRawLatex, force = true)
                 statusLabel.text = "T$turnCount \u00B7 $tag \u00B7 $model"
                 statusLabel.setTextColor(0xFF4ADE80.toInt())
                 if (ttsEnabled) speakNewSentences(fullRaw, flushFirst = false, flushTail = true)
@@ -787,7 +947,7 @@ class AiResultSheetView(
             onError = { err ->
                 statusLabel.text = "Error \u00B7 Tap Retry"
                 statusLabel.setTextColor(0xFFF87171.toInt())
-                resultView.text = err
+                pushStatusToBody(err)
             }
         )
     }
@@ -817,7 +977,7 @@ class AiResultSheetView(
     private fun makeActionBtn(label: String, strokeColor: Int, onClick: () -> Unit): TextView {
         return TextView(context).apply {
             text = label
-            textSize = 11.5f
+            textSize = 11f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -826,7 +986,7 @@ class AiResultSheetView(
                 cornerRadius = 11 * dp
                 setStroke((1 * dp).toInt(), (strokeColor and 0x00FFFFFF) or 0x77000000)
             }
-            setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt())
+            setPadding(0, (7 * dp).toInt(), 0, (7 * dp).toInt())
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 onClick()
@@ -888,7 +1048,6 @@ class AiResultSheetView(
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (spoken.isNotBlank()) {
                     followUpInput.setText(spoken)
-                    // Auto-enable spoken TTS response when the user talks!
                     if (!ttsEnabled) {
                         ttsEnabled = true
                         ttsBtn.text = "Mute"
@@ -935,6 +1094,15 @@ class AiResultSheetView(
         speechRecognizer = null
         activeHandle?.cancel()
         activeHandle = null
+        mathWebView?.let { wv ->
+            runCatching {
+                bodyHost.removeView(wv)
+                wv.stopLoading()
+                wv.destroy()
+            }
+        }
+        mathWebView = null
+        webViewReady = false
         runCatching {
             tts?.stop()
             tts?.shutdown()
