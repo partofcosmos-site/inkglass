@@ -239,16 +239,18 @@ class AiResultSheetView(
 
         recheckBtn = TextView(context).apply {
             text = "\u21BB"
-            textSize = 13f
-            setTextColor(0xFF0B1220.toInt())
+            textSize = 13.5f
+            setTextColor(0xFF34D399.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
             minWidth = (32 * dp).toInt()
             minHeight = (28 * dp).toInt()
-            background = GradientDrawable().apply {
-                setColor(0xFF34D399.toInt())
-                cornerRadius = 9 * dp
-            }
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = 0x1F34D399.toInt(),
+                border = 0x5534D399.toInt(),
+                radiusDp = 10f
+            )
             setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = (4 * dp).toInt()
@@ -315,17 +317,18 @@ class AiResultSheetView(
 
         closeBtn = TextView(context).apply {
             text = "\u2715"
-            textSize = 13.5f
-            setTextColor(0xFFFDA4AF.toInt())
+            textSize = 13f
+            setTextColor(ObsidianGlass.TEXT_SECONDARY)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
             minWidth = (32 * dp).toInt()
             minHeight = (28 * dp).toInt()
-            background = GradientDrawable().apply {
-                setColor(0x44FB7185.toInt())
-                cornerRadius = 9 * dp
-                setStroke((1 * dp).toInt(), 0x99FB7185.toInt())
-            }
+            background = ObsidianGlass.surface(
+                dp = dp,
+                fill = ObsidianGlass.BG_SURFACE,
+                border = ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 10f
+            )
             setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

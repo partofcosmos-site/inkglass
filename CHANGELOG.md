@@ -2,6 +2,13 @@
 
 All notable changes to **InkGlass** live here.
 
+## [9.0.0] - 2026-12-17
+### Changed
+- **Paid-App Flagship UI & UX Redesign (`MainActivity.kt`, `DualWindowOverlayHost.kt`, `AiResultSheetView.kt`):**
+  - **Bento Control Center (`MainActivity.kt`):** Rebuilt home screen with a custom-drawn vector calligraphy emblem (`InkEmblemView`), 2-column Bento launch tiles (`Full-Screen` + `Glass Pad`), native smooth `Switch` hardware-wake rows separated by hairline dividers (eliminating legacy `CheckBox`es), and a collapsible `Config` drawer keeping raw API fields hidden until tapped.
+  - **Apple PencilKit-Style Monochrome-at-Rest Floating Dock (`DualWindowOverlayHost.kt`):** Replaced rainbow neon resting tool tints with precision `#D1D5DB` monochrome icons that earn color only when active; upgraded the dock to a studio-lit vertical-gradient `22dp` Obsidian Glass capsule with `1dp` specular hairline, frosted edge-peek handle, and refined Row 2 obsidian pills (`?`, `1/1`, `?`, `+ Page`, `Zoom`, `? AI`, `Hide`).
+  - **Cohesive AI Studio Header (`AiResultSheetView.kt`):** Refined live-recheck (`?`) to subtle translucent emerald glass and close (`?`) to monochrome Obsidian Glass while preserving 100% of `v7.1.0` stability fixes.
+
 ## [8.0.0] - 2026-12-17
 ### Changed
 - **Obsidian Glass Flagship UI Overhaul (`GlassControls.kt`, `MainActivity.kt`, `AiResultSheetView.kt`, `AiHtmlMathRenderer.kt`, `ZoomBoxStripView.kt`, `DualWindowOverlayHost.kt`, `styles.xml`):**

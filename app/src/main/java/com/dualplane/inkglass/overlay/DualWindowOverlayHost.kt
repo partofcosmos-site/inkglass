@@ -879,17 +879,17 @@ class DualWindowOverlayHost(
         // Tap = restore top bar | Long-press = toggle DRAW <-> SCROLL without opening bar | Drag = slide along edge
         edgePeekView = TextView(uiContext).apply {
             text = "\u22EE"
-            textSize = 16f
+            textSize = 15f
             gravity = Gravity.CENTER
-            setTextColor(0xFF38BDF8.toInt())
+            setTextColor(ObsidianGlass.TEXT_SECONDARY)
             visibility = View.GONE
             background = GradientDrawable().apply {
-                setColor(0xE60B0D12.toInt())
-                cornerRadius = 10 * dp
-                setStroke((1.6f * dp).toInt(), 0xCC38BDF8.toInt())
+                setColor(ObsidianGlass.BG_GLASS_DOCK)
+                cornerRadius = 12 * dp
+                setStroke((1f * dp).toInt(), ObsidianGlass.BORDER_SPECULAR)
             }
-            elevation = 12 * dp
-            layoutParams = FrameLayout.LayoutParams((18 * dp).toInt(), (74 * dp).toInt())
+            elevation = 14 * dp
+            layoutParams = FrameLayout.LayoutParams((18 * dp).toInt(), (72 * dp).toInt())
         }
         attachOrbDragListener(
             handle = edgePeekView,
@@ -903,16 +903,18 @@ class DualWindowOverlayHost(
             }
         )
 
-        // 2. Drag-Anywhere Liquid-Glass Dock
+        // 2. Drag-Anywhere Studio-Lit Obsidian Glass Dock (v9.0.0)
         fullDockLayout = DraggableDockLayout(uiContext).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((6 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
-            background = GradientDrawable().apply {
-                setColor(ObsidianGlass.BG_GLASS_DOCK)
-                cornerRadius = 20 * dp
-                setStroke((1f * dp).toInt(), ObsidianGlass.BORDER_SUBTLE)
+            setPadding((7 * dp).toInt(), (6 * dp).toInt(), (7 * dp).toInt(), (6 * dp).toInt())
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xF5141923.toInt(), 0xF50A0D13.toInt())
+            ).apply {
+                cornerRadius = 22 * dp
+                setStroke((1f * dp).toInt(), ObsidianGlass.BORDER_SPECULAR)
             }
-            elevation = 16 * dp
+            elevation = 18 * dp
         }
 
         // ROW 1: Mode Pill + Core Brushes + Color + Undo + EYE (Hide Writing!) + SAVE + Orb + Close
@@ -932,32 +934,35 @@ class DualWindowOverlayHost(
         }
         row1.addView(modePill)
 
-        penChip = IconChipView(uiContext, IconChipView.IconType.PEN, chipDp = chipSizeDp).apply {
+        val restTint = 0xFFD1D5DB.toInt()
+        val mutedTint = 0xFF94A3B8.toInt()
+
+        penChip = IconChipView(uiContext, IconChipView.IconType.PEN, restTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.PEN) }
         }
         row1.addView(penChip)
 
-        hiChip = IconChipView(uiContext, IconChipView.IconType.HIGHLIGHTER, 0xFFFACC15.toInt(), 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
+        hiChip = IconChipView(uiContext, IconChipView.IconType.HIGHLIGHTER, restTint, 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.HIGHLIGHTER) }
         }
         row1.addView(hiChip)
 
-        arrowChip = IconChipView(uiContext, IconChipView.IconType.ARROW, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt(), chipDp = chipSizeDp).apply {
+        arrowChip = IconChipView(uiContext, IconChipView.IconType.ARROW, restTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.ARROW) }
         }
         row1.addView(arrowChip)
 
-        eraserChip = IconChipView(uiContext, IconChipView.IconType.ERASER, 0xFFFB7185.toInt(), 0xFFFB7185.toInt(), chipDp = chipSizeDp).apply {
+        eraserChip = IconChipView(uiContext, IconChipView.IconType.ERASER, restTint, 0xFFFB7185.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.ERASER) }
         }
         row1.addView(eraserChip)
 
-        lassoChip = IconChipView(uiContext, IconChipView.IconType.LASSO, 0xFFA78BFA.toInt(), 0xFFA78BFA.toInt(), chipDp = chipSizeDp).apply {
+        lassoChip = IconChipView(uiContext, IconChipView.IconType.LASSO, restTint, 0xFFA78BFA.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.LASSO) }
         }
         row1.addView(lassoChip)
 
-        pasteChip = IconChipView(uiContext, IconChipView.IconType.PASTE, 0xFF34D399.toInt(), 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
+        pasteChip = IconChipView(uiContext, IconChipView.IconType.PASTE, restTint, 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
             isToolEnabled = canvasView.hasClipboardStrokes()
             setOnClickListener {
                 if (canvasView.inkHidden) setInkHidden(false)
@@ -976,15 +981,14 @@ class DualWindowOverlayHost(
         }
         row1.addView(colorChip)
 
-
-        // Promoted EYE (Hide/Show Writing) directly onto Row 1!
-        eyeChip = IconChipView(uiContext, IconChipView.IconType.EYE_VISIBLE, 0xFFCBD5E1.toInt(), 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
+        // Promoted EYE (Hide/Show Writing) directly onto Row 1 ? monochrome at rest
+        eyeChip = IconChipView(uiContext, IconChipView.IconType.EYE_VISIBLE, restTint, 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { setInkHidden(!canvasView.inkHidden) }
         }
         row1.addView(eyeChip)
 
-        // Promoted 1-Tap Emerald SAVE (Tap = Composite Shot, Long-press = Export All Pages PDF)
-        primarySaveChip = IconChipView(uiContext, IconChipView.IconType.COMPOSITE_SHOT, 0xFF34D399.toInt(), 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
+        // Promoted 1-Tap SAVE (Tap = Composite Shot, Long-press = Export All Pages PDF)
+        primarySaveChip = IconChipView(uiContext, IconChipView.IconType.COMPOSITE_SHOT, restTint, 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { triggerPrimarySave() }
             setOnLongClickListener {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -994,7 +998,7 @@ class DualWindowOverlayHost(
         }
         row1.addView(primarySaveChip)
 
-        val orbBtn = IconChipView(uiContext, IconChipView.IconType.COLLAPSE_ORB, 0xFF38BDF8.toInt(), chipDp = chipSizeDp - 1f).apply {
+        val orbBtn = IconChipView(uiContext, IconChipView.IconType.COLLAPSE_ORB, mutedTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp - 1f).apply {
             setOnClickListener { hideTopBarToEdge(true) }
             setOnLongClickListener {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -1004,7 +1008,7 @@ class DualWindowOverlayHost(
         }
         row1.addView(orbBtn)
 
-        val closeBtn = IconChipView(uiContext, IconChipView.IconType.CLOSE_X, 0xFFFB7185.toInt(), chipDp = chipSizeDp - 1f).apply {
+        val closeBtn = IconChipView(uiContext, IconChipView.IconType.CLOSE_X, mutedTint, 0xFFFB7185.toInt(), chipDp = chipSizeDp - 1f).apply {
             setOnClickListener { onCloseRequested() }
         }
         row1.addView(closeBtn)
@@ -1016,12 +1020,12 @@ class DualWindowOverlayHost(
             setPadding((2 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt(), 0)
         }
 
-        prevPageBtn = makeMiniPillBtn("\u25C0", 0xFFE2E8F0.toInt(), 0xFF1E293B.toInt()) { prevPage() }
-        pageCounterBtn = makeMiniPillBtn("P1/1", 0xFF38BDF8.toInt(), 0xFF0F172A.toInt(), 0x6638BDF8.toInt()) {
+        prevPageBtn = makeMiniPillBtn("\u2039", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) { prevPage() }
+        pageCounterBtn = makeMiniPillBtn("1/1", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
             setPopoverVisible(!popoverOpen)
         }
-        nextPageBtn = makeMiniPillBtn("\u25B6", 0xFFE2E8F0.toInt(), 0xFF1E293B.toInt()) { nextPage() }
-        newPageBtn = makeMiniPillBtn("+ PAGE", 0xFF040812.toInt(), 0xFF34D399.toInt(), 0xFF34D399.toInt()) {
+        nextPageBtn = makeMiniPillBtn("\u203A", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) { nextPage() }
+        newPageBtn = makeMiniPillBtn("+ Page", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt()) {
             addNewPage()
         }
 
@@ -1030,10 +1034,10 @@ class DualWindowOverlayHost(
         row2.addView(nextPageBtn)
         row2.addView(newPageBtn)
 
-        zoomPillBtn = makeMiniPillBtn("ZOOM", 0xFF7DD3FC.toInt(), 0xFF0F172A.toInt(), 0x6638BDF8.toInt()) {
+        zoomPillBtn = makeMiniPillBtn("Zoom", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
             toggleZoomBox()
         }
-        aiPillBtn = makeMiniPillBtn("✦ AI", 0xFFE9D5FF.toInt(), 0xFF1E1B4B.toInt(), 0x88A78BFA.toInt()) {
+        aiPillBtn = makeMiniPillBtn("\u2726 AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt()) {
             launchCircleToSolveAi()
         }
         row2.addView(zoomPillBtn)
@@ -1044,22 +1048,22 @@ class DualWindowOverlayHost(
             layoutParams = LinearLayout.LayoutParams((8 * dp).toInt(), 1)
         })
 
-        undoChip = IconChipView(uiContext, IconChipView.IconType.UNDO, 0xFFE2E8F0.toInt(), chipDp = 24f).apply {
+        undoChip = IconChipView(uiContext, IconChipView.IconType.UNDO, restTint, chipDp = 24f).apply {
             setOnClickListener { canvasView.undo() }
         }
         row2.addView(undoChip)
 
-        redoChip = IconChipView(uiContext, IconChipView.IconType.REDO, 0xFF94A3B8.toInt(), chipDp = 24f).apply {
+        redoChip = IconChipView(uiContext, IconChipView.IconType.REDO, mutedTint, chipDp = 24f).apply {
             setOnClickListener { canvasView.redo() }
         }
         row2.addView(redoChip)
 
-        val clearChip = IconChipView(uiContext, IconChipView.IconType.CLEAR_TRASH, 0xFFFCA5A5.toInt(), chipDp = 24f).apply {
+        val clearChip = IconChipView(uiContext, IconChipView.IconType.CLEAR_TRASH, mutedTint, 0xFFFB7185.toInt(), chipDp = 24f).apply {
             setOnClickListener { canvasView.clearAll() }
         }
         row2.addView(clearChip)
 
-        val hideBarBtn = makeMiniPillBtn("HIDE", 0xFF94A3B8.toInt(), 0xFF0F172A.toInt(), 0x5538BDF8.toInt()) {
+        val hideBarBtn = makeMiniPillBtn("Hide", mutedTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
             hideTopBarToEdge(true)
         }
         row2.addView(hideBarBtn)
