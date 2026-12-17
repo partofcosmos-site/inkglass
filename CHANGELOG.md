@@ -2,6 +2,13 @@
 
 All notable changes to **InkGlass** live here.
 
+## [6.7.0] - 2026-12-17
+### Fixed
+- **Zero-Malformed AI Output (`MathMarkdownFormatter.kt`):** Built a recursive, brace-aware LaTeX-to-Unicode parser and native Android `SpannableStringBuilder` Markdown renderer for AI Studio. Raw LaTeX commands (`\frac`, `\dfrac`, `\sqrt`, `\left`/`\right`, `\mathbf`, `\text`, `\,`, `^{...}`, `_{...}`, `\vec`, `\hat`, `\bar`, `\boxed`, environments, and full Greek/calculus/logic symbol sets) now render cleanly into readable Unicode math (e.g. `∫₀³ x² dx = [x³/3]₀³ = 27/3 = 9`), and Markdown headings, **bold**, *italic*, `inline code`, fenced code blocks, bullets, numbered steps, and tables render with crisp styled spans instead of raw punctuation.
+- **Mode-Aware LaTeX Preservation:** `∑ Clean LaTeX` mode and the `To LaTeX` follow-up now preserve copy-ready raw LaTeX verbatim instead of stripping `$` delimiters or mangling commands.
+- **Removed Deprecated Model (HTTP 404):** Removed `gemini-2.5-flash` from `InkAiClient`'s failover cascade and tightened `SYSTEM_PROMPT` to keep Gemini 3 responses clean and compact by default.
+- **Natural Voice TTS Readout:** Added `MathMarkdownFormatter.toSpeakableText()` so Android `TextToSpeech` reads math symbols cleanly ("square root of", "pi", "integral of", "degrees") instead of stumbling over raw Markdown or LaTeX tokens.
+
 ## [6.6.0] - 2026-12-17
 ### Added
 - **Hideable Top Floating Bar (Edge-Peek Handle):** Added a 1-tap `HIDE` pill on Row 2 (and upgraded the Row-1 collapse button) to tuck the entire top floating bar cleanly off-screen into a whisper-thin `18dp x 74dp` translucent edge handle. Tap the edge handle to restore the bar, drag it vertically along either edge, or long-press it to toggle `DRAW <-> SCROLL` without even opening the bar.

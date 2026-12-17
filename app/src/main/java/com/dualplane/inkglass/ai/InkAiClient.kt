@@ -22,11 +22,12 @@ import kotlin.math.roundToInt
 /**
  * Stateless HTTP/2 + SSE Circle-to-Solve AI client (Zero WebSockets, Zero SDK bloat).
  *
- * v6.5.0:
+ * v6.7.0:
+ * - Removed deprecated gemini-2.5-flash (HTTP 404) from cascade; active Gemini 3 cascade
+ * - Stronger anti-LaTeX-slop SYSTEM_PROMPT + raw streaming passthrough to MathMarkdownFormatter
  * - Instant cancellation via HttpURLConnection.disconnect() on cached thread pool
- * - Thinking-part filtering + maxOutputTokens=2048 + empty-response failover
+ * - Thinking-part filtering + maxOutputTokens=4096 + empty-response failover
  * - Multi-key round-robin across PersonalKeyVault + user key
- * - Clean Unicode math formatting (zero mojibake)
  */
 object InkAiClient {
 
@@ -38,8 +39,7 @@ object InkAiClient {
         "gemini-3-flash-preview",
         "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
-        "gemini-flash-latest",
-        "gemini-2.5-flash"
+        "gemini-flash-latest"
     )
 
     private fun redactSecrets(msg: String): String =
@@ -47,9 +47,11 @@ object InkAiClient {
 
     private const val SYSTEM_PROMPT =
         "You are InkGlass STEM AI. The user circled, highlighted, or handwrote on their Android screen. " +
-        "Give a crisp, accurate, step-by-step solution or explanation. Use clean Unicode math symbols " +
-        "(\u221A, \u03C0, \u222B, \u2211, \u2264, \u2265, \u2260, \u00D7, \u00F7, \u00B1, \u00B2, \u00B3, \u03B8, \u0394, \u2192) " +
-        "so it reads cleanly in a compact overlay card. Lead directly with the final answer or core insight, then concise steps."
+        "Lead immediately with the exact final answer or core insight, then crisp step-by-step reasoning. " +
+        "IMPORTANT FORMATTING RULE: Unless the user explicitly asks for LaTeX, NEVER output raw LaTeX commands " +
+        "(\\frac, \\left, \\right, \\mathbf, \\text, \\, ) or $ / $$ delimiters. Instead, write clean plain Unicode math " +
+        "(e.g. x\u00B3/3, \u221A(x + 1), \u222B\u2080\u00B3 x\u00B2 dx = 9, \u03C0, \u2264, \u2265, \u2260, \u00D7, \u00F7, \u00B1, \u03B8, \u0394, \u2192) " +
+        "and concise bullet/numbered steps with **bold** for key results so it renders cleanly in a compact overlay card."
 
     class StreamHandle {
         @Volatile var cancelled: Boolean = false
@@ -86,48 +88,15 @@ object InkAiClient {
         return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
     }
 
-    fun formatReadableMath(raw: String): String {
-        return raw
-            .replace("$$", "")
-            .replace("$", "")
-            .replace("\\times", "\u00D7")
-            .replace("\\cdot", "\u00B7")
-            .replace("\\div", "\u00F7")
-            .replace("\\pm", "\u00B1")
-            .replace("\\le", "\u2264")
-            .replace("\\ge", "\u2265")
-            .replace("\\ne", "\u2260")
-            .replace("\\approx", "\u2248")
-            .replace("\\infty", "\u221E")
-            .replace("\\pi", "\u03C0")
-            .replace("\\theta", "\u03B8")
-            .replace("\\alpha", "\u03B1")
-            .replace("\\beta", "\u03B2")
-            .replace("\\gamma", "\u03B3")
-            .replace("\\delta", "\u03B4")
-            .replace("\\Delta", "\u0394")
-            .replace("\\lambda", "\u03BB")
-            .replace("\\mu", "\u03BC")
-            .replace("\\sigma", "\u03C3")
-            .replace("\\omega", "\u03C9")
-            .replace("\\Omega", "\u03A9")
-            .replace("\\int", "\u222B")
-            .replace("\\sum", "\u2211")
-            .replace("\\sqrt", "\u221A")
-            .replace("\\rightarrow", "\u2192")
-            .replace("\\to", "\u2192")
-            .replace("\\Rightarrow", "\u21D2")
-            .replace("^2", "\u00B2")
-            .replace("^3", "\u00B3")
-            .replace("**", "")
-    }
+    fun formatReadableMath(raw: String): String =
+        MathMarkdownFormatter.toReadablePlainText(raw, preserveRawLatex = false)
 
     fun solveAsync(
         context: Context,
         compositeBitmap: Bitmap,
         userPrompt: String,
-        onDelta: (delta: String, fullText: String) -> Unit,
-        onComplete: (fullText: String, modelUsed: String) -> Unit,
+        onDelta: (delta: String, fullRawText: String) -> Unit,
+        onComplete: (fullRawText: String, modelUsed: String) -> Unit,
         onError: (message: String) -> Unit
     ): StreamHandle {
         val handle = StreamHandle()
@@ -245,7 +214,7 @@ object InkAiClient {
                         val chunk = extractTextChunk(data)
                         if (chunk.isNotEmpty()) {
                             full.append(chunk)
-                            val snap = formatReadableMath(full.toString())
+                            val snap = full.toString()
                             mainHandler.post { if (!handle.cancelled) onDelta(chunk, snap) }
                         }
                     }
@@ -258,7 +227,7 @@ object InkAiClient {
             conn.disconnect()
             handle.activeConn = null
             if (!handle.cancelled) {
-                val finalSnap = formatReadableMath(full.toString().trim())
+                val finalSnap = full.toString().trim()
                 if (finalSnap.isEmpty()) return false
                 mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, modelUsed) }
             }
@@ -308,7 +277,7 @@ object InkAiClient {
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
                     put("maxOutputTokens", 4096)
-                    if (model.contains("gemini-3") || model.contains("gemini-2.5")) {
+                    if (model.contains("gemini-3")) {
                         put("thinkingConfig", JSONObject().apply {
                             put("thinkingBudget", 512)
                         })
@@ -339,7 +308,7 @@ object InkAiClient {
                     val chunk = extractTextChunk(data)
                     if (chunk.isNotEmpty()) {
                         full.append(chunk)
-                        val snap = formatReadableMath(full.toString())
+                        val snap = full.toString()
                         mainHandler.post { if (!handle.cancelled) onDelta(chunk, snap) }
                     }
                 }
@@ -347,7 +316,7 @@ object InkAiClient {
             conn.disconnect()
             handle.activeConn = null
             if (!handle.cancelled) {
-                val finalSnap = formatReadableMath(full.toString().trim())
+                val finalSnap = full.toString().trim()
                 if (finalSnap.isEmpty()) {
                     return "Empty response from $model"
                 }

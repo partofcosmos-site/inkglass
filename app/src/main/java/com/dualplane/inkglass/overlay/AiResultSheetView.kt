@@ -28,18 +28,18 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.dualplane.inkglass.ai.InkAiClient
+import com.dualplane.inkglass.ai.MathMarkdownFormatter
 import com.dualplane.inkglass.ai.PersonalKeyVault
 import java.util.Locale
 import kotlin.math.abs
 
 /**
- * InkGlass v6.5.0 - 3-State Draggable Ink-Native AI Studio.
+ * InkGlass v6.7.0 - 3-State Draggable Ink-Native AI Studio.
  *
- * Fixes:
- * - 2-Row Header: Row 1 has isolated drag handle + guaranteed visible Re-Check / Pin / Min / Close pills
- *   (status subtitle sits cleanly on Row 2 with single-line ellipsize so buttons can NEVER be pushed off-screen)
- * - KEYCODE_BACK dismiss + dedicated footer Close & Retry buttons
- * - Dynamic viewport height cap so footer is always reachable on portrait phones & landscape tablets
+ * v6.7.0 Upgrade:
+ * - Rich Spannable Markdown & recursive LaTeX-to-Unicode rendering via MathMarkdownFormatter
+ * - Mode-aware LaTeX preservation: Clean LaTeX / To LaTeX preserves copy-ready LaTeX verbatim
+ * - Clean TTS sanitizer so spoken readouts never stumble on LaTeX symbols or Markdown
  */
 class AiResultSheetView(
     context: Context,
@@ -94,7 +94,7 @@ class AiResultSheetView(
             label = "\u2211 Clean LaTeX",
             accentColor = 0xFF38BDF8.toInt(),
             prompt = "Transcribe all handwritten math, equations, formulas, or diagrams cleanly into copy-ready LaTeX " +
-                "AND plain-text Unicode math. Fix messy handwriting ambiguity intelligently."
+                "in a fenced ```latex block, followed by a clean plain Unicode preview."
         ),
         StudioMode(
             id = "summarize",
@@ -151,10 +151,12 @@ class AiResultSheetView(
     private val modeChips = LinkedHashMap<String, TextView>()
 
     private var activeModeId = modes.first().id
+    private var preserveRawLatexForRun = false
     private var lastPrompt: String = modes.first().prompt
     private var lastTag: String = modes.first().label
     private var activeHandle: InkAiClient.StreamHandle? = null
-    private var latestText: String = ""
+    private var latestRawText: String = ""
+    private var latestPlainText: String = ""
     private var turnCount = 0
 
     private var tts: TextToSpeech? = null
@@ -493,7 +495,11 @@ class AiResultSheetView(
         }
 
         val copyBtn = makeActionBtn("Copy", 0xFF38BDF8.toInt()) {
-            val txt = latestText.ifBlank { resultView.text.toString() }
+            val txt = if (preserveRawLatexForRun) {
+                latestRawText.ifBlank { resultView.text.toString() }
+            } else {
+                latestPlainText.ifBlank { resultView.text.toString() }
+            }
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("InkGlass AI", txt))
             Toast.makeText(context, "Copied AI answer", Toast.LENGTH_SHORT).show()
@@ -505,11 +511,11 @@ class AiResultSheetView(
                 runCatching { tts?.stop() }
             } else {
                 spokenOffset = 0
-                speakNewSentences(latestText.ifBlank { resultView.text.toString() }, flushFirst = true, flushTail = true)
+                speakNewSentences(latestRawText.ifBlank { resultView.text.toString() }, flushFirst = true, flushTail = true)
             }
         }
         val retryBtn = makeActionBtn("Retry", 0xFF34D399.toInt()) {
-            runPrompt(lastPrompt, lastTag)
+            runPrompt(lastPrompt, lastTag, preserveRawLatexForRun)
         }
         val footerCloseBtn = makeActionBtn("Close", 0xFFFB7185.toInt()) {
             dismissSelf()
@@ -532,7 +538,7 @@ class AiResultSheetView(
             }
         }
 
-        // Auto-start with Red-Pen Grade
+        // Auto-start with Circle & Solve
         selectMode(modes.first())
     }
 
@@ -693,7 +699,7 @@ class AiResultSheetView(
         val recap = onRecapture ?: return
         statusLabel.text = "Capturing fresh ink\u2026"
         statusLabel.setTextColor(0xFF34D399.toInt())
-        val prevContext = latestText.take(1400)
+        val prevContext = latestPlainText.take(1400)
         recap.invoke { freshBitmap ->
             currentBitmap = freshBitmap
             val recheckPrompt = if (prevContext.isNotBlank()) {
@@ -701,7 +707,7 @@ class AiResultSheetView(
             } else {
                 modes.first().prompt
             }
-            runPrompt(recheckPrompt, "Re-Check")
+            runPrompt(recheckPrompt, "Re-Check", preserveRawLatex = false)
         }
     }
 
@@ -721,7 +727,7 @@ class AiResultSheetView(
     private fun selectMode(mode: StudioMode) {
         activeModeId = mode.id
         refreshModeChipStyles()
-        runPrompt(mode.prompt, mode.label)
+        runPrompt(mode.prompt, mode.label, preserveRawLatex = (mode.id == "latex"))
     }
 
     private fun submitFollowUp() {
@@ -732,21 +738,24 @@ class AiResultSheetView(
     }
 
     private fun submitFollowUpText(q: String, tag: String) {
-        val contextSnippet = latestText.take(1600)
+        val contextSnippet = latestPlainText.take(1600)
         val combinedPrompt = if (contextSnippet.isNotBlank()) {
             "Context from previous analysis of this same annotated screen:\n---\n$contextSnippet\n---\n\nUser follow-up request: $q\nAnswer directly, concisely, and accurately referencing both the image and prior analysis."
         } else {
             "User question about this annotated screen & handwritten ink: $q"
         }
-        runPrompt(combinedPrompt, tag)
+        val wantsLatex = tag.contains("LaTeX", ignoreCase = true) || q.contains("latex", ignoreCase = true)
+        runPrompt(combinedPrompt, tag, preserveRawLatex = wantsLatex)
     }
 
-    private fun runPrompt(prompt: String, tag: String) {
+    private fun runPrompt(prompt: String, tag: String, preserveRawLatex: Boolean) {
         lastPrompt = prompt
         lastTag = tag
+        preserveRawLatexForRun = preserveRawLatex
         activeHandle?.cancel()
         runCatching { tts?.stop() }
-        latestText = ""
+        latestRawText = ""
+        latestPlainText = ""
         spokenOffset = 0
         turnCount++
         val vaultTag = PersonalKeyVault.activeKeyCount().let { if (it > 0) " \u00B7 Vault ${it}K" else "" }
@@ -758,18 +767,22 @@ class AiResultSheetView(
             context = context,
             compositeBitmap = currentBitmap,
             userPrompt = prompt,
-            onDelta = { _, full ->
-                latestText = full
-                resultView.text = full
+            onDelta = { _, fullRaw ->
+                latestRawText = fullRaw
+                val rendered = MathMarkdownFormatter.renderToSpannable(fullRaw, preserveRawLatex = preserveRawLatex)
+                latestPlainText = rendered.toString()
+                resultView.text = rendered
                 scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
-                if (ttsEnabled) speakNewSentences(full, flushFirst = false)
+                if (ttsEnabled) speakNewSentences(fullRaw, flushFirst = false)
             },
-            onComplete = { full, model ->
-                latestText = full
-                resultView.text = full
+            onComplete = { fullRaw, model ->
+                latestRawText = fullRaw
+                val rendered = MathMarkdownFormatter.renderToSpannable(fullRaw, preserveRawLatex = preserveRawLatex)
+                latestPlainText = rendered.toString()
+                resultView.text = rendered
                 statusLabel.text = "T$turnCount \u00B7 $tag \u00B7 $model"
                 statusLabel.setTextColor(0xFF4ADE80.toInt())
-                if (ttsEnabled) speakNewSentences(full, flushFirst = false, flushTail = true)
+                if (ttsEnabled) speakNewSentences(fullRaw, flushFirst = false, flushTail = true)
             },
             onError = { err ->
                 statusLabel.text = "Error \u00B7 Tap Retry"
@@ -779,9 +792,9 @@ class AiResultSheetView(
         )
     }
 
-    private fun speakNewSentences(full: String, flushFirst: Boolean, flushTail: Boolean = false) {
+    private fun speakNewSentences(fullRaw: String, flushFirst: Boolean, flushTail: Boolean = false) {
         if (!ttsReady) return
-        val remaining = if (spokenOffset < full.length) full.substring(spokenOffset) else return
+        val remaining = if (spokenOffset < fullRaw.length) fullRaw.substring(spokenOffset) else return
         val boundary = maxOf(remaining.lastIndexOf(". "), remaining.lastIndexOf("? "), remaining.lastIndexOf("! "), remaining.lastIndexOf('\n'))
         val chunk = when {
             boundary >= 0 -> {
@@ -789,12 +802,12 @@ class AiResultSheetView(
                 remaining.substring(0, boundary + 1)
             }
             flushTail && remaining.isNotBlank() -> {
-                spokenOffset = full.length
+                spokenOffset = fullRaw.length
                 remaining
             }
             else -> return
         }
-        val clean = chunk.replace(Regex("[*#`]"), "").replace("$", "").trim()
+        val clean = MathMarkdownFormatter.toSpeakableText(chunk)
         if (clean.isNotBlank()) {
             val mode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             runCatching { tts?.speak(clean, mode, null, "ink_${spokenOffset}") }
