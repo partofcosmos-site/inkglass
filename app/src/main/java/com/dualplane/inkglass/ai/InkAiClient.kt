@@ -37,6 +37,28 @@ object InkAiClient {
         val maxOutputTokens: Int,
         val models: List<String>
     ) {
+        FAST(
+            label = "\u26A1 Fast",
+            accentColor = 0xFF34D399.toInt(),
+            thinkingBudget = 0,
+            maxOutputTokens = 4096,
+            models = listOf(
+                "gemini-3-flash-preview",
+                "gemini-3.1-flash-lite",
+                "gemini-3.5-flash-lite"
+            )
+        ),
+        DEEP(
+            label = "\uD83E\uDDE0 Deep",
+            accentColor = 0xFFA78BFA.toInt(),
+            thinkingBudget = 2048,
+            maxOutputTokens = 8192,
+            models = listOf(
+                "gemini-4-hydrogen",
+                "gemini-3-flash-preview",
+                "gemini-3.1-flash-lite"
+            )
+        ),
         NEON(
             label = "\u2726 Neon",
             accentColor = 0xFF38BDF8.toInt(),
@@ -45,39 +67,14 @@ object InkAiClient {
             models = listOf(
                 "gemini-4-hydrogen",
                 "gemini-3-flash-preview",
-                "gemini-3.1-flash-lite",
-                "gemini-flash-latest"
-            )
-        ),
-        DEEP(
-            label = "\uD83E\uDDE0 Deep",
-            accentColor = 0xFFA78BFA.toInt(),
-            thinkingBudget = 4096,
-            maxOutputTokens = 8192,
-            models = listOf(
-                "gemini-3-flash-preview",
-                "gemini-4-hydrogen",
-                "gemini-3.1-flash-lite",
-                "gemini-flash-latest"
-            )
-        ),
-        FAST(
-            label = "\u26A1 Fast",
-            accentColor = 0xFF34D399.toInt(),
-            thinkingBudget = 512,
-            maxOutputTokens = 4096,
-            models = listOf(
-                "gemini-3-flash-preview",
-                "gemini-3.1-flash-lite",
-                "gemini-3.5-flash-lite",
-                "gemini-flash-latest"
+                "gemini-3.1-flash-lite"
             )
         );
 
         fun next(): BrainTier = when (this) {
-            NEON -> DEEP
+            FAST -> DEEP
             DEEP -> FAST
-            FAST -> NEON
+            NEON -> FAST
         }
     }
 
@@ -95,11 +92,13 @@ object InkAiClient {
             BrainTier.FAST ->
                 "Be ultra-concise and direct. "
         }
-        return "You are InkGlass STEM AI. The user circled, highlighted, or handwrote on their Android screen. " +
+        return "You are InkGlass, a razor-sharp on-screen visual assistant overlaid on the user's Android screen. " +
+            "Examine ONLY what is actually visible, circled, underlined, or handwritten in the screenshot. " +
+            "NEVER invent or hallucinate a math/physics problem if none is visible — if the user circled an app, text, code, diagram, or UI element, address that exact item directly. " +
             rigor +
-            "Lead immediately with the exact final answer or core insight, then clean step-by-step reasoning. " +
-            "Format math using clean standard LaTeX (\$...\$ for inline math and \$\$...\$\$ for display equations) " +
-            "and use crisp Markdown (**bold** for key results, numbered steps, bullets, or compact tables) so KaTeX renders it with textbook clarity."
+            "Lead immediately with the direct answer or core insight, then crisp concise steps. " +
+            "When math or formulas are present, format them with clean LaTeX (\$...\$ inline, \$\$...\$\$ display) " +
+            "and clean Markdown (**bold**, numbered steps, compact tables) for KaTeX rendering."
     }
 
     class StreamHandle {

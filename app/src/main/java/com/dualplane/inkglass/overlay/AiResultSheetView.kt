@@ -80,71 +80,28 @@ class AiResultSheetView(
     private val modes = listOf(
         StudioMode(
             id = "solve",
-            label = "\u2726 Circle & Solve",
-            accentColor = 0xFFA78BFA.toInt(),
-            prompt = "Look closely at what I circled, underlined, boxed, or handwrote in ink on this screen " +
-                "(or the main visible question/problem if no ink is present). " +
-                "Lead immediately with the exact final answer, then give crisp, clean step-by-step reasoning."
+            label = "Solve",
+            accentColor = 0xFF38BDF8.toInt(),
+            prompt = "Look directly at what is circled, highlighted, or written on this screen (or the main visible content). " +
+                "Give the direct answer or explanation immediately, then clean concise steps. Never invent content not on screen."
         ),
         StudioMode(
             id = "grade",
-            label = "\u270F\uFE0F Red-Pen Grade",
+            label = "Check Ink",
             accentColor = 0xFFFB7185.toInt(),
-            prompt = "Inspect my handwritten work on this screen like a sharp professor with a red pen. " +
-                "1) Give a clear verdict (Correct / Almost / Mistake Found). " +
-                "2) Point out the EXACT line or term where any sign, algebra, unit, or logic error occurred. " +
-                "3) Give ONLY the minimal corrective nudge so I can fix it myself."
-        ),
-        StudioMode(
-            id = "socratic",
-            label = "\uD83D\uDCA1 Hint Only",
-            accentColor = 0xFFFBBF24.toInt(),
-            prompt = "Do NOT give me the final answer! Give ONLY the single smallest Socratic hint or first-step nudge " +
-                "to unlock my own thinking on what is circled/written."
-        ),
-        StudioMode(
-            id = "latex",
-            label = "\u2211 Clean LaTeX",
-            accentColor = 0xFF38BDF8.toInt(),
-            prompt = "Transcribe all handwritten math, equations, formulas, or diagrams cleanly into copy-ready LaTeX " +
-                "inside a fenced ```latex code block, and also show the rendered equations cleanly below."
-        ),
-        StudioMode(
-            id = "summarize",
-            label = "\uD83D\uDCDD Summarize",
-            accentColor = 0xFF34D399.toInt(),
-            prompt = "Distill the circled passage, slide, code, or chart into 3-5 ultra-dense, high-signal bullets " +
-                "plus 1 key takeaway."
-        ),
-        StudioMode(
-            id = "eli5",
-            label = "\uD83E\uDDE0 Intuitive",
-            accentColor = 0xFFF472B6.toInt(),
-            prompt = "Explain this concept intuitively from first principles using a concrete physical analogy " +
-                "so it clicks immediately without jargon."
-        ),
-        StudioMode(
-            id = "flashcards",
-            label = "\uD83C\uDCCF Flashcards",
-            accentColor = 0xFF60A5FA.toInt(),
-            prompt = "Turn the highlighted/written material into 3 crisp active-recall Q&A flashcards (Q: ... / A: ...) " +
-                "targeting the highest-yield exam/interview traps."
+            prompt = "Inspect my handwritten steps on this screen. " +
+                "1) State clearly: Correct, Almost, or Mistake Found. " +
+                "2) Point out the exact line/sign/unit error if any. " +
+                "3) Give only the minimal fix so I can continue writing."
         )
     )
 
-    private val quickFollowUps = listOf(
-        QuickFollowUp("Simpler", "Explain that again much more simply in 3 short lines with an intuitive example."),
-        QuickFollowUp("Why?", "Why is that true? Prove or justify the key step clearly."),
-        QuickFollowUp("Practice Q", "Give me 1 similar practice problem to test myself (no answer yet)."),
-        QuickFollowUp("Check Units", "Verify all units, dimensions, signs, and edge cases in my work."),
-        QuickFollowUp("To LaTeX", "Output the key equations from this answer as clean copy-ready LaTeX inside a ```latex block.")
-    )
+    private val quickFollowUps = emptyList<QuickFollowUp>()
 
     private val dp = context.resources.displayMetrics.density
     private var currentBitmap: Bitmap = capturedBitmap
     private var sheetState: SheetState = SheetState.FULL
-    private var brainTier: InkAiClient.BrainTier =
-        if (PersonalKeyVault.isDeviceAuthorized()) InkAiClient.BrainTier.NEON else InkAiClient.BrainTier.FAST
+    private var brainTier: InkAiClient.BrainTier = InkAiClient.BrainTier.FAST
 
     private val orbView: TextView
     private val panelContainer: LinearLayout
@@ -191,7 +148,7 @@ class AiResultSheetView(
     init {
         isFocusableInTouchMode = true
         val screenH = context.resources.displayMetrics.heightPixels
-        val bodyHeightPx = (screenH * 0.30f).toInt().coerceIn((165 * dp).toInt(), (290 * dp).toInt())
+        val bodyHeightPx = (screenH * 0.46f).toInt().coerceIn((250 * dp).toInt(), (430 * dp).toInt())
 
         // === 1. MINIMIZED FLOATING AI ORB (48dp draggable bubble) ===
         orbView = TextView(context).apply {
@@ -215,9 +172,9 @@ class AiResultSheetView(
         panelContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(0xFA0B1220.toInt())
-                cornerRadius = 20 * dp
-                setStroke((1.3f * dp).toInt(), 0x99A78BFA.toInt())
+                setColor(0xF60A0F1A.toInt())
+                cornerRadius = 18 * dp
+                setStroke((1.0f * dp).toInt(), 0x4494A3B8.toInt())
             }
             setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
@@ -231,7 +188,7 @@ class AiResultSheetView(
         }
 
         titleLabel = TextView(context).apply {
-            text = "\u2726 AI Studio"
+            text = "InkGlass AI"
             textSize = 13f
             setTextColor(0xFFE9D5FF.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -446,6 +403,7 @@ class AiResultSheetView(
             })
         }
         quickFollowScroll.addView(quickRow)
+        quickFollowScroll.visibility = View.GONE
         panelContainer.addView(quickFollowScroll)
 
         // Conversational Follow-up Input Row
@@ -457,7 +415,7 @@ class AiResultSheetView(
             }
         }
         followUpInput = EditText(context).apply {
-            hint = "Tap \uD83C\uDF99 to talk or type a question..."
+            hint = "Ask about this screen..."
             setHintTextColor(0xFF64748B.toInt())
             setTextColor(Color.WHITE)
             textSize = 12.5f
@@ -480,7 +438,7 @@ class AiResultSheetView(
             }
         }
         micBtn = TextView(context).apply {
-            text = "\uD83C\uDF99"
+            text = "Mic"
             textSize = 14f
             setTextColor(0xFF38BDF8.toInt())
             gravity = Gravity.CENTER
@@ -816,7 +774,7 @@ class AiResultSheetView(
     fun setState(newState: SheetState) {
         sheetState = newState
         val screenH = context.resources.displayMetrics.heightPixels
-        val fullBodyH = (screenH * 0.30f).toInt().coerceIn((165 * dp).toInt(), (290 * dp).toInt())
+        val fullBodyH = (screenH * 0.46f).toInt().coerceIn((250 * dp).toInt(), (430 * dp).toInt())
         when (newState) {
             SheetState.MINIMIZED -> {
                 panelContainer.visibility = View.GONE
@@ -828,7 +786,7 @@ class AiResultSheetView(
                 panelContainer.visibility = View.VISIBLE
                 alpha = 0.92f
                 pinBtn.text = "Full"
-                titleLabel.text = "\u2726 Pinned"
+                titleLabel.text = "Pinned"
                 brainBtn.visibility = View.GONE
                 statusLabel.visibility = View.GONE
                 modeScroll.visibility = View.GONE
@@ -845,11 +803,11 @@ class AiResultSheetView(
                 panelContainer.visibility = View.VISIBLE
                 alpha = 1.0f
                 pinBtn.text = "Pin"
-                titleLabel.text = "\u2726 AI Studio"
+                titleLabel.text = "InkGlass AI"
                 brainBtn.visibility = View.VISIBLE
                 statusLabel.visibility = View.VISIBLE
                 modeScroll.visibility = View.VISIBLE
-                quickFollowScroll.visibility = View.VISIBLE
+                quickFollowScroll.visibility = View.GONE
                 followRow.visibility = View.VISIBLE
                 footerRow.visibility = View.VISIBLE
                 bodyHost.layoutParams = (bodyHost.layoutParams as LinearLayout.LayoutParams).apply {
