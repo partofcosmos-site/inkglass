@@ -4,7 +4,7 @@ import android.content.Context
 import com.dualplane.inkglass.ai.PersonalKeyVault
 
 /**
- * Lightweight SharedPreferences store for InkGlass v6.0.0 triggers & free-tier AI configuration.
+ * Lightweight SharedPreferences store for InkGlass triggers & AI configuration.
  * All credentials remain strictly local on-device.
  */
 object InkSettings {
@@ -63,5 +63,9 @@ object InkSettings {
     }
 
     fun hasAiConfigured(context: Context): Boolean =
-        getAiWorkerUrl(context).isNotBlank() || getAiGeminiKey(context).isNotBlank() || PersonalKeyVault.activeKeyCount() > 0 || PersonalKeyVault.getPersonalWorkerUrl().isNotBlank()
+        PersonalKeyVault.hasGatewayConfigured() ||
+            getAiWorkerUrl(context).isNotBlank() ||
+            getAiGeminiKey(context).isNotBlank() ||
+            PersonalKeyVault.activeKeyCount() > 0 ||
+            PersonalKeyVault.getPersonalWorkerUrl().isNotBlank()
 }

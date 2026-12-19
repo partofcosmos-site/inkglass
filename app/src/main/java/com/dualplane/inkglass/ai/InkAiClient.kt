@@ -22,13 +22,13 @@ import kotlin.math.roundToInt
 /**
  * Stateless HTTP/2 + SSE Circle-to-Solve AI client (Zero WebSockets, Zero SDK bloat).
  *
- * v10.0.0 Overhaul:
- * - Live-verified 2026 Gemini 3 / 3.5 model cascade (eliminates hanging gemini-4-hydrogen & dead 2.5 models):
- *   - FAST: gemini-3.5-flash-lite -> gemini-3.1-flash-lite -> gemini-3-flash-preview (~1.2s TTFT)
- *   - DEEP: gemini-3-flash-preview (thinkingBudget=2048) -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite
- *   - PRO:  gemini-3-flash-preview (thinkingBudget=4096) -> gemini-3.1-pro-preview -> gemini-3.5-flash-lite
- * - Fast 6s connect / 18s read timeouts with instant 404/429/503 key & model failover (never freezes for 2+ min).
- * - Multi-turn conversation history support for real contextual follow-ups.
+ * v11.0.0 Architecture:
+ * - Tier 1 PRIMARY: User's live OmniRoute HTTPS Funnel gateway routing real Gemini 4 multimodal models:
+ *   - FAST (⚡ G4 Hydro): openrouter/google/gemini-4-hydrogen -> master-vision -> openrouter/google/gemini-3.5-flash
+ *   - NEON (✦ G4 Neon):   openrouter/google/gemini-4-neon -> openrouter/google/gemini-4-hydrogen -> master-vision
+ *   - DEEP (🧠 G4 Carbon): openrouter/google/gemini-4-carbon -> openrouter/google/gemini-4-neon -> openrouter/google/gemini-4-hydrogen
+ * - Tier 2 SECONDARY: Custom Cloudflare Worker relay (if configured).
+ * - Tier 3 EMERGENCY FALLBACK: Direct Google AI Studio API only when OmniRoute gateway is unreachable.
  */
 object InkAiClient {
 
@@ -37,36 +37,52 @@ object InkAiClient {
         val accentColor: Int,
         val thinkingBudget: Int,
         val maxOutputTokens: Int,
-        val models: List<String>
+        val gatewayModels: List<String>,
+        val fallbackModels: List<String>
     ) {
         FAST(
-            label = "\u26A1 Fast",
+            label = "\u26A1 G4 Hydro",
             accentColor = 0xFF34D399.toInt(),
             thinkingBudget = 0,
             maxOutputTokens = 4096,
-            models = listOf(
+            gatewayModels = listOf(
+                "openrouter/google/gemini-4-hydrogen",
+                "master-vision",
+                "openrouter/google/gemini-3.5-flash"
+            ),
+            fallbackModels = listOf(
                 "gemini-3.5-flash-lite",
                 "gemini-3.1-flash-lite",
                 "gemini-3-flash-preview"
             )
         ),
-        DEEP(
-            label = "\uD83E\uDDE0 Deep",
-            accentColor = 0xFFA78BFA.toInt(),
+        NEON(
+            label = "\u2726 G4 Neon",
+            accentColor = 0xFF38BDF8.toInt(),
             thinkingBudget = 2048,
-            maxOutputTokens = 8192,
-            models = listOf(
+            maxOutputTokens = 6144,
+            gatewayModels = listOf(
+                "openrouter/google/gemini-4-neon",
+                "openrouter/google/gemini-4-hydrogen",
+                "master-vision"
+            ),
+            fallbackModels = listOf(
                 "gemini-3-flash-preview",
                 "gemini-3.5-flash-lite",
                 "gemini-3.1-flash-lite"
             )
         ),
-        NEON(
-            label = "\u2726 Pro",
-            accentColor = 0xFF38BDF8.toInt(),
+        DEEP(
+            label = "\uD83E\uDDE0 G4 Carbon",
+            accentColor = 0xFFA78BFA.toInt(),
             thinkingBudget = 4096,
             maxOutputTokens = 8192,
-            models = listOf(
+            gatewayModels = listOf(
+                "openrouter/google/gemini-4-carbon",
+                "openrouter/google/gemini-4-neon",
+                "openrouter/google/gemini-4-hydrogen"
+            ),
+            fallbackModels = listOf(
                 "gemini-3-flash-preview",
                 "gemini-3.1-pro-preview",
                 "gemini-3.5-flash-lite"
@@ -74,9 +90,9 @@ object InkAiClient {
         );
 
         fun next(): BrainTier = when (this) {
-            FAST -> DEEP
-            DEEP -> NEON
-            NEON -> FAST
+            FAST -> NEON
+            NEON -> DEEP
+            DEEP -> FAST
         }
     }
 
@@ -85,11 +101,13 @@ object InkAiClient {
     private val keyCursor = AtomicInteger(0)
 
     private fun redactSecrets(msg: String): String =
-        msg.replace(Regex("(key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+        msg
+            .replace(Regex("(key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+            .replace(Regex("(Bearer\\s+)[A-Za-z0-9_\\-.]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
 
     private fun buildSystemPrompt(tier: BrainTier): String {
         val rigor = when (tier) {
-            BrainTier.NEON, BrainTier.DEEP ->
+            BrainTier.DEEP, BrainTier.NEON ->
                 "Double-check every algebraic sign, unit, edge case, and calculation before outputting your final answer. "
             BrainTier.FAST ->
                 "Be ultra-crisp, accurate, and direct. "
@@ -150,6 +168,8 @@ object InkAiClient {
         onError: (message: String) -> Unit
     ): StreamHandle {
         val handle = StreamHandle()
+        val gatewayUrl = PersonalKeyVault.getPersonalGatewayUrl()
+        val gatewayToken = PersonalKeyVault.getPersonalGatewayToken()
         val workerUrl = InkSettings.getAiWorkerUrl(context).ifBlank { PersonalKeyVault.getPersonalWorkerUrl() }
         val userKey = InkSettings.getAiGeminiKey(context).trim()
         val keyChain = buildList {
@@ -159,9 +179,9 @@ object InkAiClient {
             }
         }
 
-        if (workerUrl.isBlank() && keyChain.isEmpty()) {
+        if (gatewayUrl.isBlank() && workerUrl.isBlank() && keyChain.isEmpty()) {
             mainHandler.post {
-                onError("No AI key or Worker URL configured. Open InkGlass Setup to add a Gemini API key or Worker URL.")
+                onError("No AI gateway or key configured. Tap ✦ Gemini App or open InkGlass Setup.")
             }
             return handle
         }
@@ -180,15 +200,47 @@ object InkAiClient {
                 bitmapCopy.recycle()
                 if (handle.cancelled) return@execute
 
-                if (workerUrl.isNotBlank()) {
+                var lastErr = "AI request failed"
+
+                // TIER 1: Primary OmniRoute HTTPS Funnel (Gemini 4 Hydrogen / Neon / Carbon / master-vision)
+                if (gatewayUrl.isNotBlank() && gatewayToken.isNotBlank()) {
+                    for (model in tier.gatewayModels) {
+                        if (handle.cancelled) return@execute
+                        val err = streamViaOpenAiGateway(
+                            gatewayUrl = gatewayUrl,
+                            bearerToken = gatewayToken,
+                            model = model,
+                            systemPrompt = systemPrompt,
+                            maxTokens = tier.maxOutputTokens,
+                            b64Jpeg = b64Jpeg,
+                            prompt = userPrompt,
+                            handle = handle,
+                            onDelta = onDelta,
+                            onComplete = onComplete
+                        )
+                        if (err == null || handle.cancelled) return@execute
+                        lastErr = "OmniRoute/$model: ${redactSecrets(err)}"
+                        // If gateway host itself is unreachable (DNS/connect refused), skip remaining gateway models immediately
+                        if (err.contains("Unable to resolve", ignoreCase = true) ||
+                            err.contains("ConnectException", ignoreCase = true) ||
+                            err.contains("Failed to connect", ignoreCase = true) ||
+                            err.startsWith("HTTP 401")
+                        ) {
+                            break
+                        }
+                    }
+                }
+
+                // TIER 2: Custom Worker Relay (if configured)
+                if (workerUrl.isNotBlank() && !handle.cancelled) {
                     val ok = streamViaWorker(workerUrl, keyChain.firstOrNull().orEmpty(), systemPrompt, b64Jpeg, userPrompt, handle, onDelta, onComplete)
                     if (ok || handle.cancelled) return@execute
                 }
 
-                if (keyChain.isNotEmpty()) {
-                    var lastErr = "Gemini request failed"
+                // TIER 3: Emergency Direct AI Studio Fallback (only if OmniRoute gateway is offline)
+                if (keyChain.isNotEmpty() && !handle.cancelled) {
                     val startIdx = (keyCursor.getAndIncrement() and 0x7FFFFFFF) % keyChain.size
-                    for (model in tier.models) {
+                    for (model in tier.fallbackModels) {
                         for (attempt in keyChain.indices) {
                             if (handle.cancelled) return@execute
                             val slotIdx = (startIdx + attempt) % keyChain.size
@@ -203,18 +255,15 @@ object InkAiClient {
                                 onDelta = onDelta,
                                 onComplete = onComplete
                             )
-                            if (err == null) return@execute
-                            if (handle.cancelled) return@execute
+                            if (err == null || handle.cancelled) return@execute
                             lastErr = "$model (key ${slotIdx + 1}/${keyChain.size}): ${redactSecrets(err)}"
-                            // Move immediately to next model on 404/400/timeout instead of burning all keys
                             if (err.startsWith("HTTP 404") || err.startsWith("HTTP 400") || err.contains("timed out", ignoreCase = true)) break
                         }
                     }
-                    if (!handle.cancelled) {
-                        mainHandler.post { onError(redactSecrets(lastErr)) }
-                    }
-                } else if (!handle.cancelled) {
-                    mainHandler.post { onError("Worker endpoint unreachable and no fallback Gemini key set.") }
+                }
+
+                if (!handle.cancelled) {
+                    mainHandler.post { onError(redactSecrets(lastErr)) }
                 }
             } catch (t: Throwable) {
                 if (!handle.cancelled) {
@@ -223,6 +272,114 @@ object InkAiClient {
             }
         }
         return handle
+    }
+
+    private fun streamViaOpenAiGateway(
+        gatewayUrl: String,
+        bearerToken: String,
+        model: String,
+        systemPrompt: String,
+        maxTokens: Int,
+        b64Jpeg: String,
+        prompt: String,
+        handle: StreamHandle,
+        onDelta: (String, String) -> Unit,
+        onComplete: (String, String) -> Unit
+    ): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(gatewayUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 7_000
+                readTimeout = 28_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "text/event-stream")
+                setRequestProperty("Authorization", "Bearer $bearerToken")
+            }
+            handle.activeConn = conn
+
+            val userContent = JSONArray().apply {
+                put(JSONObject().apply {
+                    put("type", "image_url")
+                    put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64Jpeg"))
+                })
+                put(JSONObject().apply {
+                    put("type", "text")
+                    put("text", prompt)
+                })
+            }
+
+            val body = JSONObject().apply {
+                put("model", model)
+                put("stream", true)
+                put("temperature", 0.2)
+                put("max_tokens", maxTokens)
+                put("messages", JSONArray().apply {
+                    put(JSONObject().put("role", "system").put("content", systemPrompt))
+                    put(JSONObject().put("role", "user").put("content", userContent))
+                })
+            }
+
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errBody = runCatching {
+                    conn.errorStream?.bufferedReader()?.readText()?.take(180)
+                }.getOrNull().orEmpty()
+                conn.disconnect()
+                handle.activeConn = null
+                return "HTTP $code ${errBody.replace('\n', ' ')}"
+            }
+
+            val full = StringBuilder()
+            var actualModel = model.removePrefix("openrouter/google/").removePrefix("openrouter/")
+            val contentType = conn.contentType.orEmpty()
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                if (contentType.contains("text/event-stream", ignoreCase = true)) {
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null && !handle.cancelled) {
+                        val trimmed = line!!.trim()
+                        if (!trimmed.startsWith("data:")) continue
+                        val data = trimmed.removePrefix("data:").trim()
+                        if (data.isEmpty() || data == "[DONE]") continue
+                        val reportedModel = extractModelName(data)
+                        if (reportedModel.isNotEmpty()) {
+                            actualModel = reportedModel.removePrefix("google/").removePrefix("openrouter/google/")
+                        }
+                        val chunk = extractTextChunk(data)
+                        if (chunk.isNotEmpty()) {
+                            full.append(chunk)
+                            val snap = full.toString()
+                            mainHandler.post { if (!handle.cancelled) onDelta(chunk, snap) }
+                        }
+                    }
+                } else {
+                    val rawBody = reader.readText()
+                    val reportedModel = extractModelName(rawBody)
+                    if (reportedModel.isNotEmpty()) {
+                        actualModel = reportedModel.removePrefix("google/").removePrefix("openrouter/google/")
+                    }
+                    val text = extractTextChunk(rawBody)
+                    if (text.isNotEmpty()) full.append(text)
+                }
+            }
+            conn.disconnect()
+            handle.activeConn = null
+            if (!handle.cancelled) {
+                val finalSnap = full.toString().trim()
+                if (finalSnap.isEmpty()) {
+                    return "Empty response from $model"
+                }
+                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, "OmniRoute \u00B7 $actualModel") }
+            }
+            null
+        } catch (t: Throwable) {
+            runCatching { conn?.disconnect() }
+            handle.activeConn = null
+            if (handle.cancelled) null else (t.message ?: t.javaClass.simpleName)
+        }
     }
 
     private fun streamViaWorker(
@@ -343,7 +500,6 @@ object InkAiClient {
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
                     put("maxOutputTokens", tier.maxOutputTokens)
-                    // Only pass thinkingConfig when thinkingBudget > 0 and model supports thinking
                     if (tier.thinkingBudget > 0 && !model.contains("lite")) {
                         put("thinkingConfig", JSONObject().apply {
                             put("thinkingBudget", tier.thinkingBudget)
@@ -387,13 +543,21 @@ object InkAiClient {
                 if (finalSnap.isEmpty()) {
                     return "Empty response from $model"
                 }
-                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, model) }
+                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, "Fallback \u00B7 $model") }
             }
             null
         } catch (t: Throwable) {
             runCatching { conn?.disconnect() }
             handle.activeConn = null
             if (handle.cancelled) null else (t.message ?: "Network error")
+        }
+    }
+
+    private fun extractModelName(jsonStr: String): String {
+        return try {
+            JSONObject(jsonStr).optString("model", "").trim()
+        } catch (_: Throwable) {
+            ""
         }
     }
 
@@ -416,10 +580,16 @@ object InkAiClient {
             val choices = obj.optJSONArray("choices")
             if (choices != null && choices.length() > 0) {
                 val c0 = choices.optJSONObject(0)
-                val delta = c0?.optJSONObject("delta")?.optString("content", "").orEmpty()
-                if (delta.isNotEmpty()) return delta
-                val msg = c0?.optJSONObject("message")?.optString("content", "").orEmpty()
-                if (msg.isNotEmpty()) return msg
+                val deltaObj = c0?.optJSONObject("delta")
+                if (deltaObj != null && !deltaObj.isNull("content")) {
+                    val delta = deltaObj.optString("content", "")
+                    if (delta.isNotEmpty()) return delta
+                }
+                val msgObj = c0?.optJSONObject("message")
+                if (msgObj != null && !msgObj.isNull("content")) {
+                    val msg = msgObj.optString("content", "")
+                    if (msg.isNotEmpty()) return msg
+                }
             }
             obj.optString("text", "").ifEmpty { obj.optString("response", "") }
         } catch (_: Throwable) {

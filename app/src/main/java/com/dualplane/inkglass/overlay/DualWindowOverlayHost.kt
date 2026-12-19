@@ -1,5 +1,7 @@
 ﻿package com.dualplane.inkglass.overlay
 
+import com.dualplane.inkglass.ai.GeminiAppHandoff
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -1140,6 +1142,12 @@ class DualWindowOverlayHost(
         }
         aiPillBtn = makeMiniPillBtn("\u2726 AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt()) {
             launchCircleToSolveAi()
+        }.apply {
+            setOnLongClickListener {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                launchDirectGeminiAppHandoff()
+                true
+            }
         }
         row2.addView(zoomPillBtn)
         row2.addView(aiPillBtn)
@@ -1847,6 +1855,28 @@ class DualWindowOverlayHost(
         c.drawColor(0xFF0B1220.toInt())
         canvasView.renderStrokesToCanvas(c, canvasView.getStrokesSnapshot())
         return bmp
+    }
+
+    fun launchDirectGeminiAppHandoff() {
+        if (aiCaptureInFlight) return
+        aiCaptureInFlight = true
+        setPopoverVisible(false)
+        setPageManagerVisible(false)
+        val sendBmp: (Bitmap) -> Unit = { bmp ->
+            aiCaptureInFlight = false
+            GeminiAppHandoff.sendToGeminiApp(
+                uiContext,
+                bmp,
+                "Look at what is circled or written on my screen and help me with it."
+            )
+            runCatching { if (!bmp.isRecycled) bmp.recycle() }
+        }
+        val cap = onAiCaptureRequest
+        if (cap != null) {
+            cap.invoke { bmp -> sendBmp(bmp) }
+        } else {
+            sendBmp(renderInkOnlyBitmap())
+        }
     }
 
     fun launchCircleToSolveAi() {

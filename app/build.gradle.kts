@@ -21,8 +21,8 @@ android {
         applicationId = "com.dualplane.inkglass"
         minSdk = 31
         targetSdk = 36
-        versionCode = 22
-        versionName = "10.0.0"
+        versionCode = 23
+        versionName = "11.0.0"
     }
 
     buildFeatures {
@@ -36,6 +36,8 @@ android {
             buildConfigField("boolean", "IS_PERSONAL_BUILD", "false")
             buildConfigField("String", "PERSONAL_KEYS_OBF", "\"\"")
             buildConfigField("String", "PERSONAL_WORKER_URL", "\"\"")
+            buildConfigField("String", "PERSONAL_GATEWAY_URL", "\"\"")
+            buildConfigField("String", "PERSONAL_GATEWAY_TOKEN_OBF", "\"\"")
             buildConfigField("String", "ALLOWED_MODELS", "\"\"")
         }
         create("personal") {
@@ -43,6 +45,8 @@ android {
             buildConfigField("boolean", "IS_PERSONAL_BUILD", "true")
             buildConfigField("String", "PERSONAL_KEYS_OBF", "\"${secretProp("PERSONAL_KEYS_OBF")}\"")
             buildConfigField("String", "PERSONAL_WORKER_URL", "\"${secretProp("PERSONAL_WORKER_URL")}\"")
+            buildConfigField("String", "PERSONAL_GATEWAY_URL", "\"${secretProp("PERSONAL_GATEWAY_URL")}\"")
+            buildConfigField("String", "PERSONAL_GATEWAY_TOKEN_OBF", "\"${secretProp("PERSONAL_GATEWAY_TOKEN_OBF")}\"")
             buildConfigField("String", "ALLOWED_MODELS", "\"${secretProp("ALLOWED_MODELS")}\"")
         }
     }

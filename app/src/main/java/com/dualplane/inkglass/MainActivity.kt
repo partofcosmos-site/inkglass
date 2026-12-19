@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
         })
         nameLine.addView(TextView(this).apply {
-            text = "v10.0"
+            text = "v11.0"
             textSize = 10.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(ObsidianGlass.TEXT_MUTED)
@@ -251,13 +251,13 @@ class MainActivity : Activity() {
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
         })
         aiTextCol.addView(TextView(this).apply {
-            text = if (vaultKeys > 0) {
-                "● Personal Vault active ($vaultKeys keys) · Fast KaTeX"
-            } else {
-                "Configure an API key or Worker relay"
+            text = when {
+                PersonalKeyVault.hasGatewayConfigured() -> "\u25CF OmniRoute Gemini 4 live \u00B7 Gemini App + Live"
+                vaultKeys > 0 -> "\u25CF Personal Vault active ($vaultKeys keys) \u00B7 Fast KaTeX"
+                else -> "Configure an API key or Worker relay"
             }
             textSize = 12f
-            setTextColor(if (vaultKeys > 0) ObsidianGlass.SEMANTIC_EMERALD else ObsidianGlass.TEXT_MUTED)
+            setTextColor(if (PersonalKeyVault.hasGatewayConfigured() || vaultKeys > 0) ObsidianGlass.SEMANTIC_EMERALD else ObsidianGlass.TEXT_MUTED)
             setPadding(0, (2 * dp).toInt(), 0, 0)
         })
         aiHeaderRow.addView(aiTextCol)

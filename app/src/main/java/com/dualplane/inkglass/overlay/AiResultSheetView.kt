@@ -38,6 +38,7 @@ import android.widget.Toast
 import com.dualplane.inkglass.ai.AiHtmlMathRenderer
 import com.dualplane.inkglass.ai.InkAiClient
 import com.dualplane.inkglass.ai.MathMarkdownFormatter
+import com.dualplane.inkglass.ai.GeminiAppHandoff
 import com.dualplane.inkglass.ai.PersonalKeyVault
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -365,8 +366,13 @@ class AiResultSheetView(
 
         // Row 2: Ellipsized status subtitle
         val vaultCount = PersonalKeyVault.activeKeyCount()
+        val hasGateway = PersonalKeyVault.hasGatewayConfigured()
         statusLabel = TextView(context).apply {
-            text = if (vaultCount > 0) "${brainTier.label} \u00B7 Vault Ready ($vaultCount keys)" else "Ready"
+            text = when {
+                hasGateway -> "${brainTier.label} \u00B7 OmniRoute Gemini 4"
+                vaultCount > 0 -> "${brainTier.label} \u00B7 Vault Ready ($vaultCount keys)"
+                else -> "Ready"
+            }
             textSize = 10.5f
             setTextColor(0xFF94A3B8.toInt())
             isSingleLine = true
@@ -561,12 +567,23 @@ class AiResultSheetView(
         val retryBtn = makeActionBtn("Retry", 0xFF34D399.toInt()) {
             runPrompt(lastPrompt, lastTag, preserveRawLatexForRun)
         }
-        val footerCloseBtn = makeActionBtn("Close", 0xFFFB7185.toInt()) {
-            dismissSelf()
+        val geminiAppBtn = makeActionBtn("\u2726 Gemini", 0xFF38BDF8.toInt()) {
+            val typed = followUpInput.text?.toString()?.trim().orEmpty()
+            val handoffPrompt = typed.ifBlank { lastPrompt }
+            setState(SheetState.MINIMIZED)
+            GeminiAppHandoff.sendToGeminiApp(context, currentBitmap, handoffPrompt)
+        }
+        val geminiLiveBtn = makeActionBtn("\uD83C\uDF99 Live", 0xFF34D399.toInt()) {
+            setState(SheetState.MINIMIZED)
+            postDelayed({ GeminiAppHandoff.launchGeminiLiveAssist(context) }, 140L)
         }
 
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        val gap = (5 * dp).toInt()
+        val gap = (4 * dp).toInt()
+        footerRow.addView(geminiAppBtn, lp)
+        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
+        footerRow.addView(geminiLiveBtn, lp)
+        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
         footerRow.addView(copyBtn, lp)
         footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
         footerRow.addView(shotBtn, lp)
@@ -574,8 +591,6 @@ class AiResultSheetView(
         footerRow.addView(ttsBtn, lp)
         footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
         footerRow.addView(retryBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        footerRow.addView(footerCloseBtn, lp)
         panelContainer.addView(footerRow)
 
         tts = TextToSpeech(context.applicationContext) { status ->
