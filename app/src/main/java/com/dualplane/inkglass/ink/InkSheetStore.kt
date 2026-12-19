@@ -1,4 +1,4 @@
-﻿package com.dualplane.inkglass.ink
+package com.dualplane.inkglass.ink
 
 import android.content.Context
 import android.graphics.Path
@@ -8,41 +8,62 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Lightweight zero-dependency vector persistence & per-app sheet store.
- * Persists editable InkStroke vectors as compact JSON in app-private filesDir.
+ * Lightweight zero-dependency vector persistence & per-app multi-page sheet store (v10.0.0).
+ * Persists editable InkStroke vectors AND explicit page counts (so blank pages & page deletions
+ * survive app restarts cleanly) as compact JSON in app-private filesDir.
  */
 object InkSheetStore {
     const val GLOBAL_SHEET = "__global__"
     private const val FILE_NAME = "ink_sheets_v4.json"
-    private const val MAX_SHEETS = 20
+    private const val MAX_SHEETS = 100
     private val io = Executors.newSingleThreadExecutor()
 
-    fun saveSheetsAsync(context: Context, sheets: Map<String, List<InkStroke>>) {
+    data class LoadedNotebook(
+        val sheets: MutableMap<String, MutableList<InkStroke>>,
+        val pageCounts: MutableMap<String, Int>
+    )
+
+    fun saveSheetsAsync(
+        context: Context,
+        sheets: Map<String, List<InkStroke>>,
+        pageCounts: Map<String, Int> = emptyMap()
+    ) {
         val appCtx = context.applicationContext
         val snapshot = sheets.entries
             .filter { it.value.any { s -> s.ephemeralFadeMs <= 0L } }
             .take(MAX_SHEETS)
             .associate { (k, v) -> k to v.filter { it.ephemeralFadeMs <= 0L } }
+        val countsSnap = HashMap(pageCounts)
         io.execute {
             runCatching {
-                val json = serializeSheets(snapshot)
+                val json = serializeSheets(snapshot, countsSnap)
                 val out = File(appCtx.filesDir, FILE_NAME)
                 val tmp = File(appCtx.filesDir, "$FILE_NAME.tmp")
                 tmp.writeText(json, Charsets.UTF_8)
-                tmp.renameTo(out)
+                if (!tmp.renameTo(out)) {
+                    out.writeText(json, Charsets.UTF_8)
+                    tmp.delete()
+                }
             }
         }
     }
 
     fun loadSheetsSync(context: Context): MutableMap<String, MutableList<InkStroke>> {
-        return runCatching {
-            val f = File(context.applicationContext.filesDir, FILE_NAME)
-            if (!f.exists() || f.length() <= 0L) return mutableMapOf()
-            deserializeSheets(f.readText(Charsets.UTF_8))
-        }.getOrElse { mutableMapOf() }
+        return loadNotebookSync(context).sheets
     }
 
-    fun serializeSheets(sheets: Map<String, List<InkStroke>>): String {
+    fun loadNotebookSync(context: Context): LoadedNotebook {
+        return runCatching {
+            val f = File(context.applicationContext.filesDir, FILE_NAME)
+            if (!f.exists() || f.length() <= 0L) return LoadedNotebook(mutableMapOf(), mutableMapOf())
+            deserializeNotebook(f.readText(Charsets.UTF_8))
+        }.getOrElse { LoadedNotebook(mutableMapOf(), mutableMapOf()) }
+    }
+
+    fun serializeSheets(
+        sheets: Map<String, List<InkStroke>>,
+        pageCounts: Map<String, Int> = emptyMap()
+    ): String {
         val root = JSONObject()
         val mapObj = JSONObject()
         for ((key, list) in sheets) {
@@ -55,7 +76,6 @@ object InkSheetStore {
                 o.put("w", s.baseWidth.toDouble())
                 o.put("o", s.opacity.toDouble())
                 val pts = JSONArray()
-                // Downsample dense freehand points slightly only if huge (>400 pts)
                 val step = if (s.points.size > 400) 2 else 1
                 var i = 0
                 while (i < s.points.size) {
@@ -116,15 +136,33 @@ object InkSheetStore {
             }
             if (arr.length() > 0) mapObj.put(key, arr)
         }
-        root.put("v", 4)
+        val countsObj = JSONObject()
+        for ((scope, cnt) in pageCounts) {
+            if (cnt >= 1) countsObj.put(scope, cnt)
+        }
+        root.put("v", 5)
         root.put("sheets", mapObj)
+        root.put("pageCounts", countsObj)
         return root.toString()
     }
 
     fun deserializeSheets(raw: String): MutableMap<String, MutableList<InkStroke>> {
+        return deserializeNotebook(raw).sheets
+    }
+
+    fun deserializeNotebook(raw: String): LoadedNotebook {
         val out = mutableMapOf<String, MutableList<InkStroke>>()
+        val counts = mutableMapOf<String, Int>()
         val root = JSONObject(raw)
-        val mapObj = root.optJSONObject("sheets") ?: return out
+        root.optJSONObject("pageCounts")?.let { pcObj ->
+            val pKeys = pcObj.keys()
+            while (pKeys.hasNext()) {
+                val scope = pKeys.next()
+                val cnt = pcObj.optInt(scope, 1).coerceAtLeast(1)
+                counts[scope] = cnt
+            }
+        }
+        val mapObj = root.optJSONObject("sheets") ?: return LoadedNotebook(out, counts)
         val keys = mapObj.keys()
         while (keys.hasNext()) {
             val key = keys.next()
@@ -202,6 +240,6 @@ object InkSheetStore {
             }
             if (list.isNotEmpty()) out[key] = list
         }
-        return out
+        return LoadedNotebook(out, counts)
     }
 }

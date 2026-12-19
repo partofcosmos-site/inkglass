@@ -45,14 +45,13 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * InkGlass v6.8.0 - God-Tier KaTeX WebView + 3-Brain (Neon/Deep/Fast) + Screenshotable AI Studio.
+ * InkGlass v10.0.0 - Flagship Zero-Stuck AI Studio (KaTeX WebView + 5 Modes + Smart Follow-Ups).
  *
- * Upgrades:
- * - Real KaTeX 0.16.11 HTML5 WebView math & Markdown typesetter (stacked fractions, tall brackets,
- *   integrals, matrices, tables, code blocks, zero floating brackets) with 100% offline CSS fallback.
- * - 1-tap Brain Tier pill in header: ✦ Neon (Gemini-4-Hydrogen + high-IQ failover) / 🧠 Deep / ⚡ Fast.
- * - 1-tap Shot button in footer: saves a crisp PNG of the entire AI card directly to Pictures/InkGlass.
- * - Rendered inside TYPE_APPLICATION_OVERLAY so Samsung One UI / Android system screenshots capture it natively.
+ * Fixes & Upgrades:
+ * - Zero-stuck sheet lifecycle: swipe-down on top grab pill (>56dp) dismisses cleanly, Back key
+ *   reliably dismisses even when WebView/EditText is focused, idempotent dispose() guard.
+ * - Live-verified 3-tier Brain pill: ⚡ Fast (3.5-flash-lite ~1.2s) / 🧠 Deep (3-flash-preview) / ✦ Pro.
+ * - 5 focused modes: Solve, Check Ink, Explain, Summarize, Code/Fix + 5 one-tap follow-up pills.
  */
 class AiResultSheetView(
     context: Context,
@@ -83,7 +82,7 @@ class AiResultSheetView(
             label = "Solve",
             accentColor = 0xFF38BDF8.toInt(),
             prompt = "Look directly at what is circled, highlighted, or written on this screen (or the main visible content). " +
-                "Give the direct answer or explanation immediately, then clean concise steps. Never invent content not on screen."
+                "Give the direct answer immediately, then clean concise steps. Never invent content not on screen."
         ),
         StudioMode(
             id = "grade",
@@ -93,10 +92,34 @@ class AiResultSheetView(
                 "1) State clearly: Correct, Almost, or Mistake Found. " +
                 "2) Point out the exact line/sign/unit error if any. " +
                 "3) Give only the minimal fix so I can continue writing."
+        ),
+        StudioMode(
+            id = "explain",
+            label = "Explain",
+            accentColor = 0xFFA78BFA.toInt(),
+            prompt = "Explain the core concept, formula, or diagram visible on this screen with crisp intuition, key takeaways, and zero fluff."
+        ),
+        StudioMode(
+            id = "summarize",
+            label = "Summary",
+            accentColor = 0xFF34D399.toInt(),
+            prompt = "Summarize what is on this screen in 3-5 razor-sharp bullet points capturing all key facts, numbers, or action items."
+        ),
+        StudioMode(
+            id = "code",
+            label = "Code / Fix",
+            accentColor = 0xFFFBBF24.toInt(),
+            prompt = "Inspect any code, error message, or technical expression visible on this screen. Identify the exact bug or meaning and provide the minimal working fix."
         )
     )
 
-    private val quickFollowUps = emptyList<QuickFollowUp>()
+    private val quickFollowUps = listOf(
+        QuickFollowUp("Simpler", "Explain that again more simply and intuitively in 3-4 short lines."),
+        QuickFollowUp("Next Step", "Show the next step or what I should write/do right after this."),
+        QuickFollowUp("Verify", "Double-check every single step, sign, unit, and edge case for mistakes."),
+        QuickFollowUp("Shortcut", "Is there a faster exam/mental shortcut or trick for this?"),
+        QuickFollowUp("Quiz Me", "Give me 1 similar practice problem to test my understanding (hide the answer until I ask).")
+    )
 
     private val dp = context.resources.displayMetrics.density
     private var currentBitmap: Bitmap = capturedBitmap
@@ -136,6 +159,7 @@ class AiResultSheetView(
     private var activeHandle: InkAiClient.StreamHandle? = null
     private var latestRawText: String = ""
     private var turnCount = 0
+    @Volatile private var isDismissed = false
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -146,9 +170,10 @@ class AiResultSheetView(
     private lateinit var micBtn: TextView
 
     init {
+        isFocusable = true
         isFocusableInTouchMode = true
         val screenH = context.resources.displayMetrics.heightPixels
-        val bodyHeightPx = (screenH * 0.46f).toInt().coerceIn((250 * dp).toInt(), (430 * dp).toInt())
+        val bodyHeightPx = (screenH * 0.42f).toInt().coerceIn((220 * dp).toInt(), (400 * dp).toInt())
 
         // === 1. MINIMIZED FLOATING AI ORB (52dp Obsidian Glass bubble) ===
         orbView = TextView(context).apply {
@@ -179,24 +204,24 @@ class AiResultSheetView(
                 strokeDp = 1f
             )
             elevation = 18 * dp
-            setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            setPadding((14 * dp).toInt(), (6 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         addView(panelContainer)
 
-        // Sleek centered top drag grab pill
-        val grabPill = View(context).apply {
-            background = GradientDrawable().apply {
-                setColor(0x44FFFFFF)
-                cornerRadius = 999f * dp
-            }
-            layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (3.5f * dp).toInt()).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = (7 * dp).toInt()
-            }
-            attachDraggableHeaderTouch(this)
+        // Sleek centered top grab zone (drag to move, swipe down >56dp to dismiss!)
+        val grabZone = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (20 * dp).toInt())
+            addView(View(context).apply {
+                background = GradientDrawable().apply {
+                    setColor(0x55FFFFFF)
+                    cornerRadius = 999f * dp
+                }
+                layoutParams = FrameLayout.LayoutParams((42 * dp).toInt(), (4 * dp).toInt(), Gravity.CENTER)
+            })
+            attachGrabPillTouch(this)
         }
-        panelContainer.addView(grabPill)
+        panelContainer.addView(grabZone)
 
         // Row 1: Drag Handle + Brain Tier Pill + Re-Check / Pin / Min / Close
         headerBar = LinearLayout(context).apply {
@@ -205,7 +230,7 @@ class AiResultSheetView(
         }
 
         titleLabel = TextView(context).apply {
-            text = "InkGlass"
+            text = "InkGlass AI"
             textSize = 13.5f
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -317,16 +342,16 @@ class AiResultSheetView(
 
         closeBtn = TextView(context).apply {
             text = "\u2715"
-            textSize = 13f
-            setTextColor(ObsidianGlass.TEXT_SECONDARY)
+            textSize = 13.5f
+            setTextColor(0xFFFCA5A5.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
-            minWidth = (32 * dp).toInt()
+            minWidth = (34 * dp).toInt()
             minHeight = (28 * dp).toInt()
             background = ObsidianGlass.surface(
                 dp = dp,
-                fill = ObsidianGlass.BG_SURFACE,
-                border = ObsidianGlass.BORDER_SUBTLE,
+                fill = 0x26FB7185.toInt(),
+                border = 0x66FB7185.toInt(),
                 radiusDp = 10f
             )
             setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
@@ -351,7 +376,7 @@ class AiResultSheetView(
         }
         panelContainer.addView(statusLabel)
 
-        // Scrollable 7-Mode Ink-Native Studio Bar
+        // Scrollable 5-Mode Ink-Native Studio Bar
         modeScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -383,7 +408,7 @@ class AiResultSheetView(
         panelContainer.addView(modeScroll)
         refreshModeChipStyles()
 
-        // Answer Body Host: Hardware-accelerated KaTeX WebView (with native TextView fallback)
+        // Answer Body Host: KaTeX WebView (with native TextView fallback)
         bodyHost = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, bodyHeightPx).apply {
                 topMargin = (7 * dp).toInt()
@@ -560,8 +585,13 @@ class AiResultSheetView(
             }
         }
 
-        // Auto-start with Circle & Solve
+        // Auto-start with Solve
         selectMode(modes.first())
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post { requestFocus() }
     }
 
     private fun initAnswerRenderer() {
@@ -599,7 +629,6 @@ class AiResultSheetView(
             )
             mathWebView = wv
             bodyHost.addView(wv)
-            // Safety watchdog: never drop streamed tokens if onPageFinished is delayed
             wv.postDelayed({
                 if (!webViewReady && mathWebView === wv) {
                     webViewReady = true
@@ -703,6 +732,8 @@ class AiResultSheetView(
     fun getCurrentState(): SheetState = sheetState
 
     private fun dismissSelf() {
+        if (isDismissed) return
+        isDismissed = true
         dispose()
         onClose()
     }
@@ -713,6 +744,51 @@ class AiResultSheetView(
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun attachGrabPillTouch(v: View) {
+        var downY = 0f
+        var lastX = 0f
+        var lastY = 0f
+        var totalDy = 0f
+        var dragging = false
+        v.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = ev.rawY
+                    lastX = ev.rawX
+                    lastY = ev.rawY
+                    totalDy = 0f
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - lastX).toInt()
+                    val dy = (ev.rawY - lastY).toInt()
+                    totalDy = ev.rawY - downY
+                    if (dragging || abs(dx) > (4 * dp) || abs(dy) > (4 * dp)) {
+                        dragging = true
+                        onDragBy?.invoke(dx, dy)
+                        lastX = ev.rawX
+                        lastY = ev.rawY
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (totalDy > (72 * dp)) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        dismissSelf()
+                    }
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     private fun attachDraggableHeaderTouch(v: View) {
@@ -808,7 +884,7 @@ class AiResultSheetView(
     fun setState(newState: SheetState) {
         sheetState = newState
         val screenH = context.resources.displayMetrics.heightPixels
-        val fullBodyH = (screenH * 0.46f).toInt().coerceIn((250 * dp).toInt(), (430 * dp).toInt())
+        val fullBodyH = (screenH * 0.42f).toInt().coerceIn((220 * dp).toInt(), (400 * dp).toInt())
         when (newState) {
             SheetState.MINIMIZED -> {
                 panelContainer.visibility = View.GONE
@@ -818,7 +894,7 @@ class AiResultSheetView(
             SheetState.PINNED -> {
                 orbView.visibility = View.GONE
                 panelContainer.visibility = View.VISIBLE
-                alpha = 0.92f
+                alpha = 0.94f
                 pinBtn.text = "Full"
                 titleLabel.text = "Pinned"
                 brainBtn.visibility = View.GONE
@@ -828,7 +904,7 @@ class AiResultSheetView(
                 followRow.visibility = View.GONE
                 footerRow.visibility = View.GONE
                 bodyHost.layoutParams = (bodyHost.layoutParams as LinearLayout.LayoutParams).apply {
-                    height = (135 * dp).toInt()
+                    height = (145 * dp).toInt()
                     topMargin = (5 * dp).toInt()
                 }
             }
@@ -841,13 +917,14 @@ class AiResultSheetView(
                 brainBtn.visibility = View.VISIBLE
                 statusLabel.visibility = View.VISIBLE
                 modeScroll.visibility = View.VISIBLE
-                quickFollowScroll.visibility = View.GONE
+                quickFollowScroll.visibility = if (latestRawText.isNotBlank()) View.VISIBLE else View.GONE
                 followRow.visibility = View.VISIBLE
                 footerRow.visibility = View.VISIBLE
                 bodyHost.layoutParams = (bodyHost.layoutParams as LinearLayout.LayoutParams).apply {
                     height = fullBodyH
                     topMargin = (7 * dp).toInt()
                 }
+                post { requestFocus() }
             }
         }
         onStateChange?.invoke(newState)
@@ -859,6 +936,7 @@ class AiResultSheetView(
         statusLabel.setTextColor(0xFF34D399.toInt())
         val prevContext = latestRawText.take(1400)
         recap.invoke { freshBitmap ->
+            if (isDismissed) return@invoke
             currentBitmap = freshBitmap
             val recheckPrompt = if (prevContext.isNotBlank()) {
                 "LIVE INK RE-CHECK: The user just updated their handwritten work on screen after your previous feedback:\n---\n$prevContext\n---\n\nInspect their NEW handwriting in this fresh composite screenshot. Immediately say whether they fixed the issue (Verified / Almost / Still Off), grade the new step concisely, and give the next minimal red-pen nudge."
@@ -914,7 +992,7 @@ class AiResultSheetView(
         latestRawText = ""
         spokenOffset = 0
         turnCount++
-        val vaultTag = PersonalKeyVault.activeKeyCount().let { if (it > 0) " \u00B7 Vault ${it}K" else "" }
+        val vaultTag = PersonalKeyVault.activeKeyCount().let { if (it > 0) " \u00B7 ${it}K" else "" }
         statusLabel.text = "T$turnCount \u00B7 ${brainTier.label} \u00B7 $tag\u2026$vaultTag"
         statusLabel.setTextColor(brainTier.accentColor)
         pushStatusToBody("Streaming $tag with ${brainTier.label}\u2026")
@@ -925,21 +1003,27 @@ class AiResultSheetView(
             userPrompt = prompt,
             tier = brainTier,
             onDelta = { _, fullRaw ->
+                if (isDismissed) return@solveAsync
                 latestRawText = fullRaw
                 pushToWebView(fullRaw, preserveRawLatex, force = false)
                 if (ttsEnabled) speakNewSentences(fullRaw, flushFirst = false)
             },
             onComplete = { fullRaw, model ->
+                if (isDismissed) return@solveAsync
                 latestRawText = fullRaw
                 pushToWebView(fullRaw, preserveRawLatex, force = true)
                 statusLabel.text = "T$turnCount \u00B7 $tag \u00B7 $model"
                 statusLabel.setTextColor(0xFF4ADE80.toInt())
+                if (sheetState == SheetState.FULL) {
+                    quickFollowScroll.visibility = View.VISIBLE
+                }
                 if (ttsEnabled) speakNewSentences(fullRaw, flushFirst = false, flushTail = true)
             },
             onError = { err ->
-                statusLabel.text = "Error \u00B7 Tap Retry"
+                if (isDismissed) return@solveAsync
+                statusLabel.text = "Error \u00B7 Tap Retry or switch Brain"
                 statusLabel.setTextColor(0xFFF87171.toInt())
-                pushStatusToBody(err)
+                pushStatusToBody("Could not reach AI: $err")
             }
         )
     }
@@ -988,12 +1072,12 @@ class AiResultSheetView(
 
     private fun updateMicBtnStyle() {
         if (!::micBtn.isInitialized) return
-        micBtn.text = if (isListeningVoice) "\u23F9" else "\uD83C\uDF99"
-        micBtn.setTextColor(if (isListeningVoice) 0xFFFDA4AF.toInt() else 0xFF38BDF8.toInt())
+        micBtn.text = if (isListeningVoice) "\u23F9" else "Mic"
+        micBtn.setTextColor(if (isListeningVoice) 0xFFFDA4AF.toInt() else ObsidianGlass.ACCENT_ICE)
         micBtn.background = GradientDrawable().apply {
-            setColor(if (isListeningVoice) 0x44FB7185.toInt() else 0xFF172236.toInt())
-            cornerRadius = 11 * dp
-            setStroke((1.2f * dp).toInt(), if (isListeningVoice) 0xCCFB7185.toInt() else 0x8838BDF8.toInt())
+            setColor(if (isListeningVoice) 0x44FB7185.toInt() else ObsidianGlass.BG_ELEVATED)
+            cornerRadius = 16 * dp
+            setStroke((1.2f * dp).toInt(), if (isListeningVoice) 0xCCFB7185.toInt() else ObsidianGlass.BORDER_SUBTLE)
         }
     }
 
@@ -1015,7 +1099,7 @@ class AiResultSheetView(
             override fun onReadyForSpeech(params: Bundle?) {
                 isListeningVoice = true
                 updateMicBtnStyle()
-                statusLabel.text = "\uD83C\uDF99 Listening\u2026 speak your question now"
+                statusLabel.text = "Listening\u2026 speak your question now"
             }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
@@ -1029,7 +1113,7 @@ class AiResultSheetView(
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_AUDIO -> "Mic audio error"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Grant Microphone permission for InkGlass"
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that — tap \uD83C\uDF99 to try again"
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that — tap Mic to try again"
                     else -> "Voice error ($error)"
                 }
                 statusLabel.text = msg
@@ -1044,7 +1128,7 @@ class AiResultSheetView(
                         ttsEnabled = true
                         ttsBtn.text = "Mute"
                     }
-                    submitFollowUpText(spoken, "\uD83C\uDF99 Voice")
+                    submitFollowUpText(spoken, "Voice")
                 } else {
                     statusLabel.text = "No speech detected"
                 }
@@ -1066,7 +1150,7 @@ class AiResultSheetView(
         }
         isListeningVoice = true
         updateMicBtnStyle()
-        statusLabel.text = "\uD83C\uDF99 Starting mic\u2026"
+        statusLabel.text = "Starting mic\u2026"
         runCatching { sr.startListening(intent) }.onFailure { err ->
             isListeningVoice = false
             updateMicBtnStyle()

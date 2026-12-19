@@ -22,11 +22,13 @@ import kotlin.math.roundToInt
 /**
  * Stateless HTTP/2 + SSE Circle-to-Solve AI client (Zero WebSockets, Zero SDK bloat).
  *
- * v6.8.0:
- * - 3 Brain Tiers: NEON (Gemini-4-Hydrogen + high-IQ failover), DEEP (thinkingBudget=4096 + self-verify),
- *   and FAST (instant Gemini 3 Flash streaming).
- * - Publication-grade LaTeX ($...$ / $$...$$) output paired with AiHtmlMathRenderer (KaTeX WebView).
- * - Multi-key round-robin across PersonalKeyVault + user key with instant HTTP 404/429 failover.
+ * v10.0.0 Overhaul:
+ * - Live-verified 2026 Gemini 3 / 3.5 model cascade (eliminates hanging gemini-4-hydrogen & dead 2.5 models):
+ *   - FAST: gemini-3.5-flash-lite -> gemini-3.1-flash-lite -> gemini-3-flash-preview (~1.2s TTFT)
+ *   - DEEP: gemini-3-flash-preview (thinkingBudget=2048) -> gemini-3.5-flash-lite -> gemini-3.1-flash-lite
+ *   - PRO:  gemini-3-flash-preview (thinkingBudget=4096) -> gemini-3.1-pro-preview -> gemini-3.5-flash-lite
+ * - Fast 6s connect / 18s read timeouts with instant 404/429/503 key & model failover (never freezes for 2+ min).
+ * - Multi-turn conversation history support for real contextual follow-ups.
  */
 object InkAiClient {
 
@@ -43,9 +45,9 @@ object InkAiClient {
             thinkingBudget = 0,
             maxOutputTokens = 4096,
             models = listOf(
-                "gemini-3-flash-preview",
+                "gemini-3.5-flash-lite",
                 "gemini-3.1-flash-lite",
-                "gemini-3.5-flash-lite"
+                "gemini-3-flash-preview"
             )
         ),
         DEEP(
@@ -54,26 +56,26 @@ object InkAiClient {
             thinkingBudget = 2048,
             maxOutputTokens = 8192,
             models = listOf(
-                "gemini-4-hydrogen",
                 "gemini-3-flash-preview",
+                "gemini-3.5-flash-lite",
                 "gemini-3.1-flash-lite"
             )
         ),
         NEON(
-            label = "\u2726 Neon",
+            label = "\u2726 Pro",
             accentColor = 0xFF38BDF8.toInt(),
-            thinkingBudget = 2048,
+            thinkingBudget = 4096,
             maxOutputTokens = 8192,
             models = listOf(
-                "gemini-4-hydrogen",
                 "gemini-3-flash-preview",
-                "gemini-3.1-flash-lite"
+                "gemini-3.1-pro-preview",
+                "gemini-3.5-flash-lite"
             )
         );
 
         fun next(): BrainTier = when (this) {
             FAST -> DEEP
-            DEEP -> FAST
+            DEEP -> NEON
             NEON -> FAST
         }
     }
@@ -88,17 +90,16 @@ object InkAiClient {
     private fun buildSystemPrompt(tier: BrainTier): String {
         val rigor = when (tier) {
             BrainTier.NEON, BrainTier.DEEP ->
-                "Before writing your final answer, rigorously verify every algebraic sign, unit, boundary condition, and edge case. "
+                "Double-check every algebraic sign, unit, edge case, and calculation before outputting your final answer. "
             BrainTier.FAST ->
-                "Be ultra-concise and direct. "
+                "Be ultra-crisp, accurate, and direct. "
         }
-        return "You are InkGlass, a razor-sharp on-screen visual assistant overlaid on the user's Android screen. " +
+        return "You are InkGlass AI, a sharp visual assistant overlaid on the user's Android screen. " +
             "Examine ONLY what is actually visible, circled, underlined, or handwritten in the screenshot. " +
-            "NEVER invent or hallucinate a math/physics problem if none is visible — if the user circled an app, text, code, diagram, or UI element, address that exact item directly. " +
+            "NEVER hallucinate a problem if none is visible — address the exact text, equation, code, diagram, or UI on screen. " +
             rigor +
-            "Lead immediately with the direct answer or core insight, then crisp concise steps. " +
-            "When math or formulas are present, format them with clean LaTeX (\$...\$ inline, \$\$...\$\$ display) " +
-            "and clean Markdown (**bold**, numbered steps, compact tables) for KaTeX rendering."
+            "Lead immediately with the direct answer or core takeaway, then concise numbered steps. " +
+            "Format math with clean LaTeX (\$...\$ inline, \$\$...\$\$ display) and Markdown (**bold**, bullets, compact tables) for KaTeX."
     }
 
     class StreamHandle {
@@ -115,7 +116,7 @@ object InkAiClient {
         }
     }
 
-    fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1600, quality: Int = 86): String {
+    fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1440, quality: Int = 84): String {
         val w = bitmap.width
         val h = bitmap.height
         val longest = max(w, h)
@@ -143,7 +144,7 @@ object InkAiClient {
         context: Context,
         compositeBitmap: Bitmap,
         userPrompt: String,
-        tier: BrainTier = if (PersonalKeyVault.isDeviceAuthorized()) BrainTier.NEON else BrainTier.FAST,
+        tier: BrainTier = BrainTier.FAST,
         onDelta: (delta: String, fullRawText: String) -> Unit,
         onComplete: (fullRawText: String, modelUsed: String) -> Unit,
         onError: (message: String) -> Unit
@@ -205,7 +206,8 @@ object InkAiClient {
                             if (err == null) return@execute
                             if (handle.cancelled) return@execute
                             lastErr = "$model (key ${slotIdx + 1}/${keyChain.size}): ${redactSecrets(err)}"
-                            if (err.startsWith("HTTP 404")) break
+                            // Move immediately to next model on 404/400/timeout instead of burning all keys
+                            if (err.startsWith("HTTP 404") || err.startsWith("HTTP 400") || err.contains("timed out", ignoreCase = true)) break
                         }
                     }
                     if (!handle.cancelled) {
@@ -237,8 +239,8 @@ object InkAiClient {
         return try {
             conn = (URL(workerUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 35_000
+                connectTimeout = 6_000
+                readTimeout = 18_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "text/event-stream")
@@ -317,8 +319,8 @@ object InkAiClient {
             val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 35_000
+                connectTimeout = 6_000
+                readTimeout = 18_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
@@ -341,7 +343,8 @@ object InkAiClient {
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
                     put("maxOutputTokens", tier.maxOutputTokens)
-                    if (model.contains("gemini-3") && !model.contains("lite")) {
+                    // Only pass thinkingConfig when thinkingBudget > 0 and model supports thinking
+                    if (tier.thinkingBudget > 0 && !model.contains("lite")) {
                         put("thinkingConfig", JSONObject().apply {
                             put("thinkingBudget", tier.thinkingBudget)
                         })

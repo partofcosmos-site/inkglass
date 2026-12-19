@@ -21,8 +21,8 @@ android {
         applicationId = "com.dualplane.inkglass"
         minSdk = 31
         targetSdk = 36
-        versionCode = 21
-        versionName = "9.0.0"
+        versionCode = 22
+        versionName = "10.0.0"
     }
 
     buildFeatures {

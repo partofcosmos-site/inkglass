@@ -20,6 +20,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.dualplane.inkglass.export.ExportResult
 import com.dualplane.inkglass.export.InkExporter
@@ -80,6 +81,9 @@ class DualWindowOverlayHost(
         private set
     private lateinit var fullDockLayout: DraggableDockLayout
     private lateinit var popoverContainer: LinearLayout
+    private lateinit var pageManagerContainer: LinearLayout
+    private lateinit var pageManagerList: LinearLayout
+    private var pageManagerOpen = false
     private lateinit var miniOrbView: IconChipView
     private lateinit var edgePeekView: TextView
     private var isDockedEdgePeek = false
@@ -104,12 +108,20 @@ class DualWindowOverlayHost(
     private var currentForegroundPkg: String? = null
     var currentPageIndex: Int = 0
         private set
-    private val scopePageCounts = LinkedHashMap<String, Int>()
-    private val sheets: MutableMap<String, MutableList<InkStroke>> = InkSheetStore.loadSheetsSync(context)
+    private val loadedNotebook = InkSheetStore.loadNotebookSync(context)
+    private val scopePageCounts = LinkedHashMap<String, Int>(loadedNotebook.pageCounts)
+    private val sheets: MutableMap<String, MutableList<InkStroke>> = loadedNotebook.sheets
+
+    // 1-tap Undo buffer for deleted pages
+    private var lastDeletedScope: String? = null
+    private var lastDeletedIndex: Int = -1
+    private var lastDeletedStrokes: List<InkStroke> = emptyList()
+    private var lastDeletedWasClearOnly: Boolean = false
 
     private var captureHudView: LinearLayout? = null
     private var zoomBoxView: ZoomBoxStripView? = null
     private var aiSheetView: AiResultSheetView? = null
+    @Volatile private var aiCaptureInFlight = false
     private lateinit var zoomPillBtn: TextView
     private lateinit var aiPillBtn: TextView
     private var lastCutoutBg: Bitmap? = null
@@ -155,6 +167,7 @@ class DualWindowOverlayHost(
     private lateinit var pageCounterBtn: TextView
     private lateinit var nextPageBtn: TextView
     private lateinit var newPageBtn: TextView
+    private lateinit var delPageRowBtn: TextView
 
     private lateinit var livePreview: LiveStrokePreviewView
     private lateinit var widthValueLabel: TextView
@@ -183,7 +196,6 @@ class DualWindowOverlayHost(
     }
 
     private fun rebuildPageCounts() {
-        scopePageCounts.clear()
         for (k in sheets.keys) {
             val sep = k.lastIndexOf("::p")
             if (sep > 0) {
@@ -208,7 +220,6 @@ class DualWindowOverlayHost(
 
     fun addNewPage() {
         saveCurrentPageToMemory()
-        InkSheetStore.saveSheetsAsync(uiContext, sheets)
         val count = getPageCount()
         val newIdx = count
         scopePageCounts[currentScope] = count + 1
@@ -216,8 +227,30 @@ class DualWindowOverlayHost(
         sheets[activePageKey()] = mutableListOf()
         canvasView.loadSheetStrokes(emptyList())
         if (canvasView.inkHidden) setInkHidden(false)
+        InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
         syncPageBar()
+        if (pageManagerOpen) rebuildPageManagerRows()
         showStatusBanner("Page ${currentPageIndex + 1} / ${getPageCount()}", "Previous page saved in background")
+    }
+
+    fun duplicatePageAt(idx: Int) {
+        saveCurrentPageToMemory()
+        val count = getPageCount()
+        val srcIdx = idx.coerceIn(0, count - 1)
+        val insertIdx = srcIdx + 1
+        for (i in count downTo insertIdx + 1) {
+            sheets[pageKey(currentScope, i)] = sheets[pageKey(currentScope, i - 1)] ?: mutableListOf()
+        }
+        val cloned = sheets[pageKey(currentScope, srcIdx)].orEmpty().map { it.copy() }.toMutableList()
+        sheets[pageKey(currentScope, insertIdx)] = cloned
+        scopePageCounts[currentScope] = count + 1
+        currentPageIndex = insertIdx
+        canvasView.loadSheetStrokes(cloned)
+        if (canvasView.inkHidden) setInkHidden(false)
+        InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
+        syncPageBar()
+        if (pageManagerOpen) rebuildPageManagerRows()
+        showStatusBanner("Duplicated Page ${srcIdx + 1}", "Now on Page ${currentPageIndex + 1} / ${getPageCount()}")
     }
 
     fun switchToPage(targetIdx: Int) {
@@ -225,11 +258,12 @@ class DualWindowOverlayHost(
         val clamped = targetIdx.coerceIn(0, count - 1)
         if (clamped == currentPageIndex) return
         saveCurrentPageToMemory()
-        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
         currentPageIndex = clamped
         canvasView.loadSheetStrokes(sheets[activePageKey()].orEmpty())
         if (canvasView.inkHidden) setInkHidden(false)
         syncPageBar()
+        if (pageManagerOpen) rebuildPageManagerRows()
     }
 
     fun prevPage() {
@@ -241,26 +275,85 @@ class DualWindowOverlayHost(
     }
 
     fun deleteCurrentPage() {
+        deletePageAt(currentPageIndex)
+    }
+
+    fun deletePageAt(targetIdx: Int) {
+        saveCurrentPageToMemory()
         val count = getPageCount()
+        val idx = targetIdx.coerceIn(0, count - 1)
+        val removedStrokes = sheets[pageKey(currentScope, idx)].orEmpty().toList()
+        lastDeletedScope = currentScope
+        lastDeletedIndex = idx
+        lastDeletedStrokes = removedStrokes
+
         if (count <= 1) {
+            lastDeletedWasClearOnly = true
             canvasView.clearAll()
-            saveCurrentPageToMemory()
-            InkSheetStore.saveSheetsAsync(uiContext, sheets)
+            sheets[pageKey(currentScope, 0)] = mutableListOf()
+            InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
             syncPageBar()
-            showStatusBanner("Page 1 cleared", "Undo anytime if needed")
+            if (pageManagerOpen) rebuildPageManagerRows()
+            showStatusBannerWithUndo("Page 1 cleared", "Only 1 page left • Tap Undo to restore") {
+                undoLastDeletedPage()
+            }
             return
         }
-        // Shift subsequent pages down
-        for (i in currentPageIndex until count - 1) {
+
+        lastDeletedWasClearOnly = false
+        for (i in idx until count - 1) {
             sheets[pageKey(currentScope, i)] = sheets[pageKey(currentScope, i + 1)] ?: mutableListOf()
         }
         sheets.remove(pageKey(currentScope, count - 1))
         scopePageCounts[currentScope] = count - 1
-        currentPageIndex = currentPageIndex.coerceAtMost(count - 2)
+        currentPageIndex = when {
+            idx < currentPageIndex -> (currentPageIndex - 1).coerceAtLeast(0)
+            else -> currentPageIndex.coerceAtMost(count - 2)
+        }
         canvasView.loadSheetStrokes(sheets[activePageKey()].orEmpty())
-        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
         syncPageBar()
-        showStatusBanner("Page removed", "Now on Page ${currentPageIndex + 1} / ${getPageCount()}")
+        if (pageManagerOpen) rebuildPageManagerRows()
+        showStatusBannerWithUndo(
+            "Deleted Page ${idx + 1}",
+            "Now on Page ${currentPageIndex + 1} / ${getPageCount()}"
+        ) {
+            undoLastDeletedPage()
+        }
+    }
+
+    fun undoLastDeletedPage() {
+        val scope = lastDeletedScope ?: return
+        val idx = lastDeletedIndex
+        if (idx < 0) return
+        val strokesToRestore = lastDeletedStrokes
+        val wasClearOnly = lastDeletedWasClearOnly
+        lastDeletedScope = null
+        lastDeletedIndex = -1
+        lastDeletedStrokes = emptyList()
+
+        if (scope != currentScope) switchScopeTo(scope)
+        saveCurrentPageToMemory()
+
+        if (wasClearOnly) {
+            sheets[pageKey(currentScope, 0)] = strokesToRestore.toMutableList()
+            currentPageIndex = 0
+            canvasView.loadSheetStrokes(strokesToRestore)
+        } else {
+            val count = getPageCount()
+            val insertAt = idx.coerceIn(0, count)
+            for (i in count downTo insertAt + 1) {
+                sheets[pageKey(currentScope, i)] = sheets[pageKey(currentScope, i - 1)] ?: mutableListOf()
+            }
+            sheets[pageKey(currentScope, insertAt)] = strokesToRestore.toMutableList()
+            scopePageCounts[currentScope] = count + 1
+            currentPageIndex = insertAt
+            canvasView.loadSheetStrokes(strokesToRestore)
+        }
+        InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
+        syncPageBar()
+        if (pageManagerOpen) rebuildPageManagerRows()
+        showStatusBanner("Page restored", "Back on Page ${currentPageIndex + 1} / ${getPageCount()}")
     }
 
     private fun getAllPagesForCurrentScope(): List<List<InkStroke>> {
@@ -381,8 +474,9 @@ class DualWindowOverlayHost(
 
     fun detach() {
         if (!isAttached) return
+        aiCaptureInFlight = false
         saveCurrentPageToMemory()
-        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
         hideCaptureHud()
         hideZoomBox()
         hideAiSheet()
@@ -392,6 +486,7 @@ class DualWindowOverlayHost(
     }
 
     fun setPopoverVisible(open: Boolean) {
+        if (open && pageManagerOpen) setPageManagerVisible(false)
         popoverOpen = open
         popoverContainer.visibility = if (open) View.VISIBLE else View.GONE
         if (open) {
@@ -452,6 +547,7 @@ class DualWindowOverlayHost(
         isDockedEdgePeek = hide
         isCollapsedToOrb = false
         if (hide && popoverOpen) setPopoverVisible(false)
+        if (hide && pageManagerOpen) setPageManagerVisible(false)
         val b = wm.currentWindowMetrics.bounds
         if (hide) {
             savedDockX = toolbarParams.x
@@ -478,6 +574,7 @@ class DualWindowOverlayHost(
         isDockedEdgePeek = false
         isCollapsedToOrb = collapse
         if (collapse && popoverOpen) setPopoverVisible(false)
+        if (collapse && pageManagerOpen) setPageManagerVisible(false)
         edgePeekView.visibility = View.GONE
         fullDockLayout.visibility = if (collapse) View.GONE else View.VISIBLE
         miniOrbView.visibility = if (collapse) View.VISIBLE else View.GONE
@@ -1022,17 +1119,21 @@ class DualWindowOverlayHost(
 
         prevPageBtn = makeMiniPillBtn("\u2039", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) { prevPage() }
         pageCounterBtn = makeMiniPillBtn("1/1", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
-            setPopoverVisible(!popoverOpen)
+            setPageManagerVisible(!pageManagerOpen)
         }
         nextPageBtn = makeMiniPillBtn("\u203A", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) { nextPage() }
-        newPageBtn = makeMiniPillBtn("+ Page", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt()) {
+        newPageBtn = makeMiniPillBtn("+Pg", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt()) {
             addNewPage()
+        }
+        delPageRowBtn = makeMiniPillBtn("\u2212Pg", 0xFFFCA5A5.toInt(), 0x24FB7185.toInt(), 0x55FB7185.toInt()) {
+            deleteCurrentPage()
         }
 
         row2.addView(prevPageBtn)
         row2.addView(pageCounterBtn)
         row2.addView(nextPageBtn)
         row2.addView(newPageBtn)
+        row2.addView(delPageRowBtn)
 
         zoomPillBtn = makeMiniPillBtn("Zoom", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
             toggleZoomBox()
@@ -1266,14 +1367,113 @@ class DualWindowOverlayHost(
         }
         popoverContainer.addView(appPinLabel)
 
+        // 4. Visual Page Manager Drawer (tap P1/N to manage, jump, duplicate, or delete any page)
+        pageManagerContainer = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding((4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt())
+        }
+        pageManagerContainer.addView(View(uiContext).apply {
+            setBackgroundColor(0x2A94A3B8)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (1 * dp).toInt()
+            ).apply { bottomMargin = (6 * dp).toInt() }
+        })
+        val pmHeader = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((2 * dp).toInt(), 0, (2 * dp).toInt(), (5 * dp).toInt())
+        }
+        pmHeader.addView(TextView(uiContext).apply {
+            text = "PAGES"
+            textSize = 10f
+            paint.isFakeBoldText = true
+            setTextColor(0xFF94A3B8.toInt())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        pmHeader.addView(makeMiniPillBtn("+ New Page", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt()) {
+            addNewPage()
+        })
+        pmHeader.addView(makeMiniPillBtn("Done", 0xFFE2E8F0.toInt(), ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
+            setPageManagerVisible(false)
+        })
+        pageManagerContainer.addView(pmHeader)
+
+        pageManagerList = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val pmScroll = ScrollView(uiContext).apply {
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(pageManagerList)
+        }
+        pageManagerContainer.addView(pmScroll)
+
         fullDockLayout.addView(row1)
         fullDockLayout.addView(row2)
         fullDockLayout.addView(popoverContainer)
+        fullDockLayout.addView(pageManagerContainer)
 
         wrapper.addView(fullDockLayout)
         wrapper.addView(miniOrbView)
         wrapper.addView(edgePeekView)
         return wrapper
+    }
+
+    fun setPageManagerVisible(open: Boolean) {
+        if (open && popoverOpen) setPopoverVisible(false)
+        pageManagerOpen = open
+        pageManagerContainer.visibility = if (open) View.VISIBLE else View.GONE
+        if (open) rebuildPageManagerRows()
+        if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
+    }
+
+    private fun rebuildPageManagerRows() {
+        if (!::pageManagerList.isInitialized) return
+        saveCurrentPageToMemory()
+        pageManagerList.removeAllViews()
+        val count = getPageCount()
+        for (i in 0 until count) {
+            val isActive = (i == currentPageIndex)
+            val strokeCnt = sheets[pageKey(currentScope, i)]?.size ?: 0
+            val row = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((8 * dp).toInt(), (5 * dp).toInt(), (6 * dp).toInt(), (5 * dp).toInt())
+                background = GradientDrawable().apply {
+                    setColor(if (isActive) 0x2638BDF8.toInt() else ObsidianGlass.BG_SURFACE)
+                    cornerRadius = 10 * dp
+                    setStroke((1 * dp).toInt(), if (isActive) 0x8838BDF8.toInt() else ObsidianGlass.BORDER_SUBTLE)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (4 * dp).toInt() }
+                setOnClickListener {
+                    switchToPage(i)
+                    setPageManagerVisible(false)
+                }
+            }
+            val meta = if (strokeCnt == 0) "Blank" else "$strokeCnt stroke${if (strokeCnt == 1) "" else "s"}"
+            row.addView(TextView(uiContext).apply {
+                text = "Page ${i + 1}  •  $meta" + if (isActive) "  (Active)" else ""
+                textSize = 11.5f
+                paint.isFakeBoldText = isActive
+                setTextColor(if (isActive) 0xFFF8FAFC.toInt() else 0xFFCBD5E1.toInt())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(makeMiniPillBtn("Dup", 0xFFBAE6FD.toInt(), 0x1F38BDF8.toInt(), 0x4438BDF8.toInt()) {
+                duplicatePageAt(i)
+            })
+            row.addView(makeMiniPillBtn("Del", 0xFFFCA5A5.toInt(), 0x29FB7185.toInt(), 0x66FB7185.toInt()) {
+                deletePageAt(i)
+            })
+            pageManagerList.addView(row)
+        }
     }
 
     private fun selectBrush(brush: BrushType) {
@@ -1387,7 +1587,7 @@ class DualWindowOverlayHost(
             return
         }
         saveCurrentPageToMemory()
-        InkSheetStore.saveSheetsAsync(uiContext, sheets)
+        InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
         currentScope = newScope
         if ((scopePageCounts[currentScope] ?: 0) < 1) scopePageCounts[currentScope] = 1
         currentPageIndex = 0
@@ -1450,11 +1650,19 @@ class DualWindowOverlayHost(
         }
     }
 
-    private fun showStatusBanner(title: String, subtitle: String = "InkGlass v5.0") {
+    private fun showStatusBanner(title: String, subtitle: String = "InkGlass v10.0") {
         showCaptureHud(ExportResult(ok = true, title = title, subtitle = subtitle, contentUri = null))
     }
 
-    fun showCaptureHud(result: ExportResult, cutoutBg: Bitmap? = null) {
+    private fun showStatusBannerWithUndo(title: String, subtitle: String, onUndo: () -> Unit) {
+        showCaptureHud(
+            result = ExportResult(ok = true, title = title, subtitle = subtitle, contentUri = null),
+            cutoutBg = null,
+            undoAction = onUndo
+        )
+    }
+
+    fun showCaptureHud(result: ExportResult, cutoutBg: Bitmap? = null, undoAction: (() -> Unit)? = null) {
         handler.post {
             hideCaptureHud()
             lastCutoutBg = cutoutBg
@@ -1538,6 +1746,12 @@ class DualWindowOverlayHost(
                     InkExporter.openUri(uiContext, uri, result.mimeType)
                 }
             }
+            if (undoAction != null) {
+                addHudBtn("UNDO", 0xFFFACC15.toInt(), 0xFF040812.toInt()) {
+                    hideCaptureHud()
+                    undoAction.invoke()
+                }
+            }
             if (cutoutBg != null && canvasView.getStrokesSnapshot().isNotEmpty()) {
                 addHudBtn("CROP", 0xFF10B981.toInt(), 0xFF040812.toInt()) {
                     val bgToUse = lastCutoutBg
@@ -1566,7 +1780,7 @@ class DualWindowOverlayHost(
                 wm.addView(card, params)
                 captureHudView = card
                 handler.removeCallbacks(dismissHudRunnable)
-                handler.postDelayed(dismissHudRunnable, if (result.contentUri != null) 5000L else 2400L)
+                handler.postDelayed(dismissHudRunnable, if (result.contentUri != null || undoAction != null) 5000L else 2400L)
             }
         }
     }
@@ -1645,100 +1859,135 @@ class DualWindowOverlayHost(
             }
             return
         }
+        if (aiCaptureInFlight) return
+        aiCaptureInFlight = true
         setPopoverVisible(false)
-        val showSheet: (Bitmap) -> Unit = { bmp ->
-            val b = wm.currentWindowMetrics.bounds
-            val fullW = (b.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
-            val lp = WindowManager.LayoutParams(
-                fullW,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                windowType,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = ((b.width() - fullW) / 2).coerceAtLeast(0)
-                y = (b.height() * 0.14f).toInt().coerceIn((42 * dp).toInt(), (b.height() - (340 * dp).toInt()).coerceAtLeast((42 * dp).toInt()))
-                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
-            }
-            var savedFullX = lp.x
-            var savedFullY = lp.y
-            var savedOrbX = (b.width() - (62 * dp).toInt()).coerceAtLeast(0)
-            var savedOrbY = (b.height() / 3).coerceAtLeast((80 * dp).toInt())
-            var currentState = AiResultSheetView.SheetState.FULL
+        setPageManagerVisible(false)
 
-            lateinit var sheet: AiResultSheetView
-            sheet = AiResultSheetView(
-                context = uiContext,
-                capturedBitmap = bmp,
-                onClose = { hideAiSheet() },
-                onRecapture = { deliverFresh ->
-                    sheet.visibility = View.INVISIBLE
-                    sheet.postDelayed({
-                        val capNow = onAiCaptureRequest
-                        if (capNow != null) {
-                            capNow.invoke { freshBmp ->
-                                sheet.visibility = View.VISIBLE
-                                deliverFresh(freshBmp)
-                            }
-                        } else {
-                            sheet.visibility = View.VISIBLE
-                            deliverFresh(renderInkOnlyBitmap())
-                        }
-                    }, 70L)
-                },
-                onStateChange = { newState ->
-                    val boundsNow = wm.currentWindowMetrics.bounds
-                    if (currentState == AiResultSheetView.SheetState.FULL) {
-                        savedFullX = lp.x
-                        savedFullY = lp.y
-                    } else if (currentState == AiResultSheetView.SheetState.MINIMIZED) {
-                        savedOrbX = lp.x
-                        savedOrbY = lp.y
-                    }
-                    currentState = newState
-                    when (newState) {
-                        AiResultSheetView.SheetState.MINIMIZED -> {
-                            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
-                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            lp.x = savedOrbX.coerceIn(0, (boundsNow.width() - (52 * dp).toInt()).coerceAtLeast(0))
-                            lp.y = savedOrbY.coerceIn((32 * dp).toInt(), (boundsNow.height() - (80 * dp).toInt()).coerceAtLeast((32 * dp).toInt()))
-                        }
-                        AiResultSheetView.SheetState.PINNED -> {
-                            val pinW = (275 * dp).toInt().coerceAtMost((boundsNow.width() * 0.72f).toInt())
-                            lp.width = pinW
-                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            lp.x = (boundsNow.width() - pinW - (14 * dp).toInt()).coerceAtLeast(0)
-                            lp.y = (56 * dp).toInt()
-                        }
-                        AiResultSheetView.SheetState.FULL -> {
-                            val fW = (boundsNow.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
-                            lp.width = fW
-                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            lp.x = savedFullX.coerceIn(0, (boundsNow.width() - fW).coerceAtLeast(0))
-                            lp.y = savedFullY.coerceIn((32 * dp).toInt(), (boundsNow.height() - (220 * dp).toInt()).coerceAtLeast((32 * dp).toInt()))
-                        }
-                    }
-                    runCatching { wm.updateViewLayout(sheet, lp) }
-                },
-                onDragBy = { dx, dy ->
-                    val boundsNow = wm.currentWindowMetrics.bounds
-                    val maxX = (boundsNow.width() - (sheet.width.coerceAtLeast((48 * dp).toInt()))).coerceAtLeast(0)
-                    val maxY = (boundsNow.height() - (64 * dp).toInt()).coerceAtLeast((32 * dp).toInt())
-                    lp.x = (lp.x + dx).coerceIn(0, maxX)
-                    lp.y = (lp.y + dy).coerceIn((24 * dp).toInt(), maxY)
-                    runCatching { wm.updateViewLayout(sheet, lp) }
+        val showSheet: (Bitmap) -> Unit = { bmp ->
+            aiCaptureInFlight = false
+            if (!isAttached) {
+                runCatching { if (!bmp.isRecycled) bmp.recycle() }
+            } else {
+                // Singleton guard: never stack a second sheet over an existing one
+                hideAiSheet()
+                val b = wm.currentWindowMetrics.bounds
+                val fullW = (b.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
+                val minTopY = (56 * dp).toInt()
+                val maxTopY = (b.height() - (320 * dp).toInt()).coerceAtLeast(minTopY)
+                val lp = WindowManager.LayoutParams(
+                    fullW,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    windowType,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = ((b.width() - fullW) / 2).coerceAtLeast(0)
+                    y = (b.height() * 0.14f).toInt().coerceIn(minTopY, maxTopY)
+                    softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 }
-            )
-            runCatching {
-                wm.addView(sheet, lp)
-                aiSheetView = sheet
+                var savedFullX = lp.x
+                var savedFullY = lp.y
+                var savedOrbX = (b.width() - (62 * dp).toInt()).coerceAtLeast(0)
+                var savedOrbY = (b.height() / 3).coerceAtLeast((80 * dp).toInt())
+                var currentState = AiResultSheetView.SheetState.FULL
+
+                lateinit var sheet: AiResultSheetView
+                sheet = AiResultSheetView(
+                    context = uiContext,
+                    capturedBitmap = bmp,
+                    onClose = { hideAiSheet() },
+                    onRecapture = { deliverFresh ->
+                        sheet.visibility = View.INVISIBLE
+                        var restored = false
+                        val safetyRestore = Runnable {
+                            if (!restored && aiSheetView === sheet) {
+                                restored = true
+                                sheet.visibility = View.VISIBLE
+                            }
+                        }
+                        handler.postDelayed(safetyRestore, 2500L)
+                        sheet.postDelayed({
+                            val capNow = onAiCaptureRequest
+                            if (capNow != null) {
+                                capNow.invoke { freshBmp ->
+                                    handler.removeCallbacks(safetyRestore)
+                                    restored = true
+                                    if (aiSheetView === sheet) {
+                                        sheet.visibility = View.VISIBLE
+                                        deliverFresh(freshBmp)
+                                    }
+                                }
+                            } else {
+                                handler.removeCallbacks(safetyRestore)
+                                restored = true
+                                if (aiSheetView === sheet) {
+                                    sheet.visibility = View.VISIBLE
+                                    deliverFresh(renderInkOnlyBitmap())
+                                }
+                            }
+                        }, 70L)
+                    },
+                    onStateChange = { newState ->
+                        val boundsNow = wm.currentWindowMetrics.bounds
+                        if (currentState == AiResultSheetView.SheetState.FULL) {
+                            savedFullX = lp.x
+                            savedFullY = lp.y
+                        } else if (currentState == AiResultSheetView.SheetState.MINIMIZED) {
+                            savedOrbX = lp.x
+                            savedOrbY = lp.y
+                        }
+                        currentState = newState
+                        when (newState) {
+                            AiResultSheetView.SheetState.MINIMIZED -> {
+                                lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+                                lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                lp.x = savedOrbX.coerceIn(0, (boundsNow.width() - (52 * dp).toInt()).coerceAtLeast(0))
+                                lp.y = savedOrbY.coerceIn((44 * dp).toInt(), (boundsNow.height() - (80 * dp).toInt()).coerceAtLeast((44 * dp).toInt()))
+                            }
+                            AiResultSheetView.SheetState.PINNED -> {
+                                val pinW = (275 * dp).toInt().coerceAtMost((boundsNow.width() * 0.72f).toInt())
+                                lp.width = pinW
+                                lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                lp.x = (boundsNow.width() - pinW - (14 * dp).toInt()).coerceAtLeast(0)
+                                lp.y = (56 * dp).toInt()
+                            }
+                            AiResultSheetView.SheetState.FULL -> {
+                                val fW = (boundsNow.width() * 0.94f).toInt().coerceAtMost((560 * dp).toInt())
+                                lp.width = fW
+                                lp.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                lp.x = savedFullX.coerceIn(0, (boundsNow.width() - fW).coerceAtLeast(0))
+                                lp.y = savedFullY.coerceIn((56 * dp).toInt(), (boundsNow.height() - (220 * dp).toInt()).coerceAtLeast((56 * dp).toInt()))
+                            }
+                        }
+                        if (aiSheetView === sheet) {
+                            runCatching { wm.updateViewLayout(sheet, lp) }
+                        }
+                    },
+                    onDragBy = { dx, dy ->
+                        val boundsNow = wm.currentWindowMetrics.bounds
+                        val maxX = (boundsNow.width() - (sheet.width.coerceAtLeast((48 * dp).toInt()))).coerceAtLeast(0)
+                        val minY = (44 * dp).toInt()
+                        val maxY = (boundsNow.height() - (110 * dp).toInt()).coerceAtLeast(minY)
+                        lp.x = (lp.x + dx).coerceIn(0, maxX)
+                        lp.y = (lp.y + dy).coerceIn(minY, maxY)
+                        if (aiSheetView === sheet) {
+                            runCatching { wm.updateViewLayout(sheet, lp) }
+                        }
+                    }
+                )
+                runCatching {
+                    wm.addView(sheet, lp)
+                    aiSheetView = sheet
+                    sheet.post { sheet.requestFocus() }
+                }
             }
         }
         val cap = onAiCaptureRequest
@@ -1750,10 +1999,11 @@ class DualWindowOverlayHost(
     }
 
     fun hideAiSheet() {
+        aiCaptureInFlight = false
         aiSheetView?.let { v ->
+            aiSheetView = null
             v.dispose()
             runCatching { wm.removeViewImmediate(v) }
-            aiSheetView = null
         }
     }
 

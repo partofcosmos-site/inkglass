@@ -1,24 +1,25 @@
 /**
- * InkGlass v6.0.0 Free-Tier Stateless AI Failover Worker (Zero WebSockets)
+ * InkGlass v10.0.0 Free-Tier Stateless AI Failover Worker (Zero WebSockets)
  * Deploy on Cloudflare Workers with:
  *   - Binding: AI (Workers AI, 10,000 free Neurons/day)
- *   - Optional secret: GEMINI_API_KEY (for Gemini 3.8 Flash -> 3.5 Flash-Lite primary cascade)
+ *   - Optional secret: GEMINI_API_KEY (for live-verified Gemini 3 / 3.5 SSE cascade)
  *
  * Failover chain:
- *   1. gemini-3.8-flash (SSE)
+ *   1. gemini-3-flash-preview (SSE)
  *   2. gemini-3.5-flash-lite (SSE)
- *   3. @cf/google/gemma-4-26b-a4b-it (Workers AI free tier)
+ *   3. gemini-3.1-flash-lite (SSE)
+ *   4. @cf/google/gemma-4-26b-a4b-it (Workers AI free tier)
  */
 export default {
   async fetch(request, env) {
     if (request.method !== "POST") {
-      return new Response("InkGlass AI Worker Ready", { status: 200 });
+      return new Response("InkGlass AI Worker v10.0 Ready", { status: 200 });
     }
     const { prompt = "Solve what is circled or handwritten.", system = "", image_base64 = "", mime_type = "image/jpeg" } = await request.json();
 
     const geminiKey = env.GEMINI_API_KEY || "";
     if (geminiKey) {
-      for (const model of ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]) {
+      for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${geminiKey}`,
           {
