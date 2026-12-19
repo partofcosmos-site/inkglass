@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
         })
         nameLine.addView(TextView(this).apply {
-            text = "v11.0"
+            text = "v11.1"
             textSize = 10.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(ObsidianGlass.TEXT_MUTED)
@@ -330,7 +330,7 @@ class MainActivity : Activity() {
             text = listOf(
                 "Tap DRAW / SCROLL pill for instant app passthrough",
                 "Hold stroke end 0.4s to snap straight lines, arrows, or shapes",
-                "Long-press Edge Orb to toggle Draw/Scroll without expanding"
+                "Hidden Edge Tab: tap bottom icon to toggle Draw/Scroll • tap top chevron or flick inward to expand"
             ).joinToString("  ·  ")
             textSize = 11.5f
             setLineSpacing(4f, 1.0f)

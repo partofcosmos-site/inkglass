@@ -206,7 +206,7 @@ class ZoomBoxStripView(
         notifyTarget()
     }
 
-    private fun carriageReturn() {
+    fun carriageReturn() {
         cancelPendingAdvance()
         val cw = canvasView.width.toFloat().coerceAtLeast(targetRect.width() + 20f)
         val ch = canvasView.height.toFloat().coerceAtLeast(targetRect.height() + 240f)
@@ -217,17 +217,19 @@ class ZoomBoxStripView(
         notifyTarget()
     }
 
+    fun autoAdvance() {
+        val cw = canvasView.width.toFloat().coerceAtLeast(targetRect.width() + 20f)
+        val advanceDx = targetRect.width() * 0.65f
+        if (targetRect.right + advanceDx * 0.5f >= cw - 16f) {
+            carriageReturn()
+        } else {
+            shiftTarget(advanceDx, 0f)
+        }
+    }
+
     private fun scheduleAutoAdvance() {
         cancelPendingAdvance()
-        val r = Runnable {
-            val cw = canvasView.width.toFloat().coerceAtLeast(targetRect.width() + 20f)
-            val advanceDx = targetRect.width() * 0.65f
-            if (targetRect.right + advanceDx * 0.5f >= cw - 16f) {
-                carriageReturn()
-            } else {
-                shiftTarget(advanceDx, 0f)
-            }
-        }
+        val r = Runnable { autoAdvance() }
         autoAdvanceRunnable = r
         handler.postDelayed(r, 420L)
     }

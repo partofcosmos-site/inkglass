@@ -1,4 +1,4 @@
-﻿package com.dualplane.inkglass.overlay
+package com.dualplane.inkglass.overlay
 
 import com.dualplane.inkglass.ai.GeminiAppHandoff
 
@@ -87,8 +87,10 @@ class DualWindowOverlayHost(
     private lateinit var pageManagerList: LinearLayout
     private var pageManagerOpen = false
     private lateinit var miniOrbView: IconChipView
-    private lateinit var edgePeekView: TextView
-    private var isDockedEdgePeek = false
+    lateinit var edgePeekView: EdgePeekHandleView
+        private set
+    var isDockedEdgePeek = false
+        private set
     private var savedDockX = 0
     private var savedDockY = 0
     private lateinit var toolbarParams: WindowManager.LayoutParams
@@ -535,14 +537,25 @@ class DualWindowOverlayHost(
         miniOrbView.accentColor = if (isPassthrough) modePill.mode.color else canvasView.activeColor
         miniOrbView.invalidate()
         if (::edgePeekView.isInitialized) {
-            val accent = if (isPassthrough) modePill.mode.color else canvasView.activeColor
-            edgePeekView.background = GradientDrawable().apply {
-                setColor(0xE60B0D12.toInt())
-                cornerRadius = 10 * dp
-                setStroke((1.6f * dp).toInt(), accent)
-            }
-            edgePeekView.setTextColor(accent)
+            edgePeekView.mode = modePill.mode
+            edgePeekView.inkColor = canvasView.activeColor
         }
+    }
+
+    fun toggleModeFromEdgePeek() {
+        val switchingToDraw = isPassthrough
+        if (switchingToDraw && canvasView.inkHidden) {
+            passthroughBeforeHide = null
+            setInkHidden(false)
+        }
+        setCanvasTouchable(switchingToDraw)
+        val title = if (isPassthrough) "Mode: ${modePill.mode.label}" else "Mode: DRAW"
+        val sub = when {
+            !isPassthrough -> "Dock stays hidden • Tap bottom icon for Scroll"
+            stylusSplitCapable && !isGlassPad -> "S Pen draws • Finger scrolls"
+            else -> "Dock stays hidden • Tap bottom icon to Draw"
+        }
+        showStatusBanner(title, sub, durationMs = 1500L)
     }
 
     fun hideTopBarToEdge(hide: Boolean) {
@@ -557,8 +570,12 @@ class DualWindowOverlayHost(
             fullDockLayout.visibility = View.GONE
             miniOrbView.visibility = View.GONE
             edgePeekView.visibility = View.VISIBLE
-            val peekW = (18 * dp).toInt()
-            val snapRight = (toolbarParams.x + fullDockLayout.width / 2) >= b.width() / 2
+            val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
+            val dockW = if (fullDockLayout.width > 0) fullDockLayout.width else (340 * dp).toInt()
+            val snapRight = (toolbarParams.x + dockW / 2) >= b.width() / 2
+            edgePeekView.snappedRight = snapRight
+            edgePeekView.pressedZone = EdgePeekHandleView.PressedZone.NONE
+            syncModePill()
             toolbarParams.x = if (snapRight) (b.width() - peekW).coerceAtLeast(0) else 0
             toolbarParams.y = toolbarParams.y.coerceIn((64 * dp).toInt(), (b.height() - (120 * dp).toInt()).coerceAtLeast((64 * dp).toInt()))
         } else {
@@ -643,6 +660,9 @@ class DualWindowOverlayHost(
         colorChip.invalidate()
         miniOrbView.accentColor = if (isPassthrough) modePill.mode.color else canvasView.activeColor
         miniOrbView.invalidate()
+        if (::edgePeekView.isInitialized) {
+            edgePeekView.inkColor = canvasView.activeColor
+        }
 
         for ((idx, sw) in swatchViews.withIndex()) {
             val selected = palette[idx] == canvasView.activeColor
@@ -875,6 +895,7 @@ class DualWindowOverlayHost(
     ) {
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         var moved = false; var longFired = false
+        val slopPx = 10f * dp
         val lpRunnable = Runnable {
             if (!moved) {
                 longFired = true
@@ -888,17 +909,19 @@ class DualWindowOverlayHost(
                     downX = ev.rawX; downY = ev.rawY
                     startX = toolbarParams.x; startY = toolbarParams.y
                     moved = false; longFired = false
-                    handler.postDelayed(lpRunnable, 420L)
+                    handler.postDelayed(lpRunnable, 380L)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (ev.rawX - downX).toInt()
-                    val dy = (ev.rawY - downY).toInt()
-                    if (abs(dx) > 8 || abs(dy) > 8) {
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (!moved && hypot(dx.toDouble(), dy.toDouble()) > slopPx) {
                         moved = true
                         handler.removeCallbacks(lpRunnable)
                     }
-                    moveToolbarBy(startX, startY, dx, dy)
+                    if (moved) {
+                        moveToolbarBy(startX, startY, dx.toInt(), dy.toInt())
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -915,20 +938,107 @@ class DualWindowOverlayHost(
         }
     }
 
+    private fun attachEdgePeekListener(handle: EdgePeekHandleView) {
+        var downRawX = 0f; var downRawY = 0f; var downLocalY = 0f
+        var startX = 0; var startY = 0
+        var moved = false; var longFired = false; var inwardExpanded = false
+        val slopPx = 10f * dp
+        val inwardFlickPx = 38f * dp
+        val lpRunnable = Runnable {
+            if (!moved && !inwardExpanded) {
+                longFired = true
+                handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
+                handle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                toggleModeFromEdgePeek()
+            }
+        }
+        handle.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX; downRawY = ev.rawY; downLocalY = ev.y
+                    startX = toolbarParams.x; startY = toolbarParams.y
+                    moved = false; longFired = false; inwardExpanded = false
+                    handle.pressedZone = if (handle.isPointInToggleZone(ev.y)) {
+                        EdgePeekHandleView.PressedZone.TOGGLE
+                    } else {
+                        EdgePeekHandleView.PressedZone.EXPAND
+                    }
+                    handler.postDelayed(lpRunnable, 360L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!moved && hypot(dx.toDouble(), dy.toDouble()) > slopPx) {
+                        moved = true
+                        handler.removeCallbacks(lpRunnable)
+                        handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
+                    }
+                    if (moved && !inwardExpanded && !longFired) {
+                        val inwardDx = if (handle.snappedRight) -dx else dx
+                        if (inwardDx > inwardFlickPx && abs(dx) > abs(dy) * 1.8f) {
+                            inwardExpanded = true
+                            handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            hideTopBarToEdge(false)
+                        } else {
+                            moveToolbarBy(startX, startY, dx.toInt(), dy.toInt())
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(lpRunnable)
+                    handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
+                    if (!inwardExpanded && !longFired) {
+                        if (moved) {
+                            val b = wm.currentWindowMetrics.bounds
+                            val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
+                            val snapRight = (toolbarParams.x + peekW / 2) >= b.width() / 2
+                            handle.snappedRight = snapRight
+                            toolbarParams.x = if (snapRight) (b.width() - peekW).coerceAtLeast(0) else 0
+                            toolbarParams.y = toolbarParams.y.coerceIn(
+                                (48 * dp).toInt(),
+                                (b.height() - (110 * dp).toInt()).coerceAtLeast((48 * dp).toInt())
+                            )
+                            if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
+                        } else {
+                            handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            if (handle.isPointInToggleZone(downLocalY)) {
+                                toggleModeFromEdgePeek()
+                            } else {
+                                hideTopBarToEdge(false)
+                            }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(lpRunnable)
+                    handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
     private fun makeMiniPillBtn(
         label: String,
         textColorHex: Int,
         bgColorHex: Int,
         strokeColorHex: Int = 0x3394A3B8,
+        compact: Boolean = false,
         onClick: () -> Unit
     ): TextView {
+        val hPad = ((if (compact) 4.2f else 7f) * dp).toInt()
+        val hMargin = ((if (compact) 1f else 2f) * dp).toInt()
         return TextView(uiContext).apply {
             text = label
-            textSize = 10.5f
+            textSize = if (compact) 9.4f else 10.5f
             paint.isFakeBoldText = true
             gravity = Gravity.CENTER
             setTextColor(textColorHex)
-            setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
+            setPadding(hPad, (3 * dp).toInt(), hPad, (3 * dp).toInt())
             background = GradientDrawable().apply {
                 setColor(bgColorHex)
                 cornerRadius = 10 * dp
@@ -938,8 +1048,8 @@ class DualWindowOverlayHost(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 (24 * dp).toInt()
             ).apply {
-                marginStart = (2 * dp).toInt()
-                marginEnd = (2 * dp).toInt()
+                marginStart = hMargin
+                marginEnd = hMargin
             }
             setOnClickListener { onClick() }
         }
@@ -948,7 +1058,8 @@ class DualWindowOverlayHost(
     private fun buildToolbar(): FrameLayout {
         val wrapper = FrameLayout(uiContext)
         val screenWidthDp = wm.currentWindowMetrics.bounds.width() / dp
-        val chipSizeDp = if (screenWidthDp < 420f) 24.5f else 29f
+        val compactDock = screenWidthDp < 420f
+        val chipSizeDp = if (compactDock) 24.5f else 29f
 
         // 1. Magnetic Edge-Snap Mini-Orb (tap to expand, long-press to toggle DRAW / SCROLL)
         miniOrbView = IconChipView(
@@ -974,33 +1085,18 @@ class DualWindowOverlayHost(
             onLongPress = { setCanvasTouchable(isPassthrough) }
         )
 
-        // 1b. Whisper-Thin Edge Peek Tab (1-tap hides entire top bar cleanly to screen edge!)
-        // Tap = restore top bar | Long-press = toggle DRAW <-> SCROLL without opening bar | Drag = slide along edge
-        edgePeekView = TextView(uiContext).apply {
-            text = "\u22EE"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTextColor(ObsidianGlass.TEXT_SECONDARY)
+        // 1b. Zero-Footprint Split-Bezel Edge Handle (InkGlass v11.1.0):
+        // Bottom zone 1-tap = instant DRAW <-> SCROLL toggle WITHOUT expanding dock!
+        // Top chevron 1-tap or inward flick = restore full dock | Vertical drag = slide along bezel
+        edgePeekView = EdgePeekHandleView(uiContext).apply {
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                setColor(ObsidianGlass.BG_GLASS_DOCK)
-                cornerRadius = 12 * dp
-                setStroke((1f * dp).toInt(), ObsidianGlass.BORDER_SPECULAR)
-            }
             elevation = 14 * dp
-            layoutParams = FrameLayout.LayoutParams((18 * dp).toInt(), (72 * dp).toInt())
+            layoutParams = FrameLayout.LayoutParams(
+                (EdgePeekHandleView.WIDTH_DP * dp).roundToInt(),
+                (EdgePeekHandleView.HEIGHT_DP * dp).roundToInt()
+            )
         }
-        attachOrbDragListener(
-            handle = edgePeekView,
-            onTap = { hideTopBarToEdge(false) },
-            onLongPress = {
-                setCanvasTouchable(isPassthrough)
-                showStatusBanner(
-                    if (isPassthrough) "Mode: ${modePill.mode.label}" else "Mode: DRAW",
-                    "Tap edge handle to restore top bar"
-                )
-            }
-        )
+        attachEdgePeekListener(edgePeekView)
 
         // 2. Drag-Anywhere Studio-Lit Obsidian Glass Dock (v9.0.0)
         fullDockLayout = DraggableDockLayout(uiContext).apply {
@@ -1119,15 +1215,15 @@ class DualWindowOverlayHost(
             setPadding((2 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt(), 0)
         }
 
-        prevPageBtn = makeMiniPillBtn("\u2039", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) { prevPage() }
-        pageCounterBtn = makeMiniPillBtn("1/1", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
+        prevPageBtn = makeMiniPillBtn("\u2039", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) { prevPage() }
+        pageCounterBtn = makeMiniPillBtn("1/1", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             setPageManagerVisible(!pageManagerOpen)
         }
-        nextPageBtn = makeMiniPillBtn("\u203A", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) { nextPage() }
-        newPageBtn = makeMiniPillBtn("+Pg", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt()) {
+        nextPageBtn = makeMiniPillBtn("\u203A", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) { nextPage() }
+        newPageBtn = makeMiniPillBtn("+Pg", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt(), compact = compactDock) {
             addNewPage()
         }
-        delPageRowBtn = makeMiniPillBtn("\u2212Pg", 0xFFFCA5A5.toInt(), 0x24FB7185.toInt(), 0x55FB7185.toInt()) {
+        delPageRowBtn = makeMiniPillBtn("\u2212Pg", 0xFFFCA5A5.toInt(), 0x24FB7185.toInt(), 0x55FB7185.toInt(), compact = compactDock) {
             deleteCurrentPage()
         }
 
@@ -1137,10 +1233,10 @@ class DualWindowOverlayHost(
         row2.addView(newPageBtn)
         row2.addView(delPageRowBtn)
 
-        zoomPillBtn = makeMiniPillBtn("Zoom", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
+        zoomPillBtn = makeMiniPillBtn("Zoom", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             toggleZoomBox()
         }
-        aiPillBtn = makeMiniPillBtn("\u2726 AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt()) {
+        aiPillBtn = makeMiniPillBtn("\u2726 AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt(), compact = compactDock) {
             launchCircleToSolveAi()
         }.apply {
             setOnLongClickListener {
@@ -1154,25 +1250,26 @@ class DualWindowOverlayHost(
 
         // Flexible spacer
         row2.addView(View(uiContext).apply {
-            layoutParams = LinearLayout.LayoutParams((8 * dp).toInt(), 1)
+            layoutParams = LinearLayout.LayoutParams(((if (compactDock) 2 else 8) * dp).toInt(), 1)
         })
 
-        undoChip = IconChipView(uiContext, IconChipView.IconType.UNDO, restTint, chipDp = 24f).apply {
+        val row2ChipDp = if (compactDock) 21.5f else 24f
+        undoChip = IconChipView(uiContext, IconChipView.IconType.UNDO, restTint, chipDp = row2ChipDp).apply {
             setOnClickListener { canvasView.undo() }
         }
         row2.addView(undoChip)
 
-        redoChip = IconChipView(uiContext, IconChipView.IconType.REDO, mutedTint, chipDp = 24f).apply {
+        redoChip = IconChipView(uiContext, IconChipView.IconType.REDO, mutedTint, chipDp = row2ChipDp).apply {
             setOnClickListener { canvasView.redo() }
         }
         row2.addView(redoChip)
 
-        val clearChip = IconChipView(uiContext, IconChipView.IconType.CLEAR_TRASH, mutedTint, 0xFFFB7185.toInt(), chipDp = 24f).apply {
+        val clearChip = IconChipView(uiContext, IconChipView.IconType.CLEAR_TRASH, mutedTint, 0xFFFB7185.toInt(), chipDp = row2ChipDp).apply {
             setOnClickListener { canvasView.clearAll() }
         }
         row2.addView(clearChip)
 
-        val hideBarBtn = makeMiniPillBtn("Hide", mutedTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
+        val hideBarBtn = makeMiniPillBtn("Hide", mutedTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             hideTopBarToEdge(true)
         }
         row2.addView(hideBarBtn)
@@ -1658,8 +1755,11 @@ class DualWindowOverlayHost(
         }
     }
 
-    private fun showStatusBanner(title: String, subtitle: String = "InkGlass v10.0") {
-        showCaptureHud(ExportResult(ok = true, title = title, subtitle = subtitle, contentUri = null))
+    private fun showStatusBanner(title: String, subtitle: String = "InkGlass v11.1", durationMs: Long? = null) {
+        showCaptureHud(
+            result = ExportResult(ok = true, title = title, subtitle = subtitle, contentUri = null),
+            durationMs = durationMs
+        )
     }
 
     private fun showStatusBannerWithUndo(title: String, subtitle: String, onUndo: () -> Unit) {
@@ -1670,7 +1770,12 @@ class DualWindowOverlayHost(
         )
     }
 
-    fun showCaptureHud(result: ExportResult, cutoutBg: Bitmap? = null, undoAction: (() -> Unit)? = null) {
+    fun showCaptureHud(
+        result: ExportResult,
+        cutoutBg: Bitmap? = null,
+        undoAction: (() -> Unit)? = null,
+        durationMs: Long? = null
+    ) {
         handler.post {
             hideCaptureHud()
             lastCutoutBg = cutoutBg
@@ -1788,7 +1893,7 @@ class DualWindowOverlayHost(
                 wm.addView(card, params)
                 captureHudView = card
                 handler.removeCallbacks(dismissHudRunnable)
-                handler.postDelayed(dismissHudRunnable, if (result.contentUri != null || undoAction != null) 5000L else 2400L)
+                handler.postDelayed(dismissHudRunnable, durationMs ?: if (result.contentUri != null || undoAction != null) 5000L else 2400L)
             }
         }
     }

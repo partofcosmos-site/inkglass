@@ -1,4 +1,4 @@
-﻿package com.dualplane.inkglass
+package com.dualplane.inkglass
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -402,6 +402,97 @@ class InkGlassLiveSkiaQaTest {
         assertEquals(0, canvas.getStrokesSnapshot().size)
         canvas.redo()
         assertEquals(1, canvas.getStrokesSnapshot().size)
+    }
+
+
+    @Test
+    fun v11EdgePeekZeroFootprintModeToggleWorks() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().start().resume().get()
+        val host = DualWindowOverlayHost(
+            context = activity,
+            windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            stylusSplitCapable = false,
+            onCompositeScreenshotRequest = null,
+            onPassthroughModeChanged = null,
+            onCloseRequested = {}
+        )
+        host.attach(startInGlassPad = false)
+        val w = 720
+        val h = 1280
+        layoutOverlay(host, w, h)
+
+        // Scenario 1: Enter SCROLL mode, then press Hide -> docks to whisper-thin 22dp edge handle
+        host.setCanvasTouchable(false)
+        assertTrue("Should be in SCROLL (passthrough) mode", host.isPassthrough)
+        host.hideTopBarToEdge(true)
+        layoutOverlay(host, w, h)
+        assertTrue("Should be docked to edge peek", host.isDockedEdgePeek)
+        assertEquals(View.VISIBLE, host.edgePeekView.visibility)
+        assertTrue(
+            "Edge handle width (${host.edgePeekView.measuredWidth}px) must stay whisper-thin (<= 46px on xhdpi)",
+            host.edgePeekView.measuredWidth <= 46
+        )
+        assertEquals(com.dualplane.inkglass.overlay.ScrollDrawPillView.Mode.SCROLL, host.edgePeekView.mode)
+
+        // Scenario 2: Tap BOTTOM zone of edge handle -> switches to DRAW WITHOUT expanding full dock!
+        val edge = host.edgePeekView
+        val tapX = edge.width * 0.5f
+        val botY = edge.height * 0.72f
+        val t0 = SystemClock.uptimeMillis()
+        val d1 = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, tapX, botY, 0)
+        val u1 = MotionEvent.obtain(t0, t0 + 40L, MotionEvent.ACTION_UP, tapX, botY, 0)
+        edge.dispatchTouchEvent(d1)
+        edge.dispatchTouchEvent(u1)
+        d1.recycle(); u1.recycle()
+
+        assertFalse("Tapping bottom edge zone must switch SCROLL -> DRAW", host.isPassthrough)
+        assertTrue("Dock MUST stay hidden after bottom-zone mode toggle", host.isDockedEdgePeek)
+        assertEquals(View.VISIBLE, edge.visibility)
+        assertEquals(com.dualplane.inkglass.overlay.ScrollDrawPillView.Mode.DRAW, edge.mode)
+
+        // Render Native Skia frame of edge handle in DRAW & SCROLL states (left + right edges) to verify zero draw crash
+        val bmp = Bitmap.createBitmap(edge.width.coerceAtLeast(44), edge.height.coerceAtLeast(168), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        edge.snappedRight = true
+        edge.draw(c)
+        edge.snappedRight = false
+        edge.draw(c)
+
+        // Scenario 3: Tap BOTTOM zone again -> switches DRAW -> SCROLL while STILL staying hidden!
+        val t1 = SystemClock.uptimeMillis() + 100L
+        val d2 = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, tapX, botY, 0)
+        val u2 = MotionEvent.obtain(t1, t1 + 40L, MotionEvent.ACTION_UP, tapX, botY, 0)
+        edge.dispatchTouchEvent(d2)
+        edge.dispatchTouchEvent(u2)
+        d2.recycle(); u2.recycle()
+
+        assertTrue("Second bottom-zone tap must switch DRAW -> SCROLL", host.isPassthrough)
+        assertTrue("Dock MUST stay hidden after switching back to SCROLL", host.isDockedEdgePeek)
+        edge.draw(c)
+        bmp.recycle()
+
+        // Scenario 4: If ink was hidden via Eye, toggling to DRAW from edge handle MUST unhide ink too!
+        host.setInkHidden(true)
+        assertTrue(host.canvasView.inkHidden)
+        assertTrue(host.isPassthrough)
+        host.toggleModeFromEdgePeek()
+        assertFalse("Switching to DRAW from edge handle must unhide ink", host.canvasView.inkHidden)
+        assertFalse("Canvas must now be touchable (DRAW)", host.isPassthrough)
+        assertTrue("Dock must still stay hidden", host.isDockedEdgePeek)
+
+        // Scenario 5: Tap TOP chevron zone -> restores full dock cleanly!
+        val topY = edge.height * 0.20f
+        val t2 = SystemClock.uptimeMillis() + 200L
+        val d3 = MotionEvent.obtain(t2, t2, MotionEvent.ACTION_DOWN, tapX, topY, 0)
+        val u3 = MotionEvent.obtain(t2, t2 + 40L, MotionEvent.ACTION_UP, tapX, topY, 0)
+        edge.dispatchTouchEvent(d3)
+        edge.dispatchTouchEvent(u3)
+        d3.recycle(); u3.recycle()
+
+        assertFalse("Tapping top chevron zone must restore full dock", host.isDockedEdgePeek)
+        assertEquals(View.GONE, edge.visibility)
+
+        host.detach()
     }
 
 }

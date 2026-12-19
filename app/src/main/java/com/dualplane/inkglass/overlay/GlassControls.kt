@@ -6,10 +6,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -152,6 +154,250 @@ class ScrollDrawPillView(context: Context) : View(context) {
         val fm = textPaint.fontMetrics
         val textY = cy - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(mode.label, dotX + 6.5f * dp, textY, textPaint)
+    }
+}
+
+/**
+ * Zero-footprint Split-Bezel Edge Handle (InkGlass v11.1.0):
+ * Flush against the left/right screen edge (22dp x 84dp ? virtually zero screen footprint).
+ * - Top zone (42%): crisp inward chevron ? 1-tap expands full dock bar
+ * - Bottom zone (58%): glowing mode rail + vector Pen / Scroll / S-Pen icon ? 1-tap toggles
+ *   DRAW <-> SCROLL instantaneously WITHOUT expanding the full dock!
+ * - Registers systemGestureExclusionRects on API 29+ so Android back-swipe never steals touches.
+ */
+class EdgePeekHandleView(context: Context) : View(context) {
+
+    enum class PressedZone { NONE, EXPAND, TOGGLE }
+
+    var mode: ScrollDrawPillView.Mode = ScrollDrawPillView.Mode.DRAW
+        set(value) {
+            if (field != value) {
+                field = value
+                animate().scaleX(0.90f).scaleY(0.94f).setDuration(55).withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+                }.start()
+            }
+            updateAccessibilityDesc()
+            invalidate()
+        }
+
+    var inkColor: Int = ObsidianGlass.ACCENT_ICE
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var snappedRight: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var pressedZone: PressedZone = PressedZone.NONE
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    private val dp = context.resources.displayMetrics.density
+    private val pillPath = Path()
+    private val iconPath = Path()
+    private val rectF = RectF()
+    private val exclusionRect = Rect()
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xEE0B0D12.toInt()
+    }
+    private val zoneWashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val pressWashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x26FFFFFF
+    }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.15f * dp
+    }
+    private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 0.9f * dp
+        color = 0x33FFFFFF
+    }
+    private val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 2.6f * dp
+    }
+    private val chevronPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 1.65f * dp
+        color = ObsidianGlass.TEXT_SECONDARY
+    }
+    private val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 1.6f * dp
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    init {
+        isClickable = true
+        isFocusable = false
+        updateAccessibilityDesc()
+    }
+
+    fun splitY(): Float = height * SPLIT_RATIO
+
+    fun isPointInToggleZone(localY: Float): Boolean = localY >= splitY()
+
+    private fun updateAccessibilityDesc() {
+        contentDescription = "InkGlass edge handle (${mode.label}). Tap top chevron to expand bar, tap bottom icon to toggle Draw or Scroll."
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension((WIDTH_DP * dp).roundToInt(), (HEIGHT_DP * dp).roundToInt())
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        applySystemGestureExclusion()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        applySystemGestureExclusion()
+    }
+
+    private fun applySystemGestureExclusion() {
+        if (Build.VERSION.SDK_INT >= 29 && width > 0 && height > 0) {
+            exclusionRect.set(0, 0, width, height)
+            runCatching { systemGestureExclusionRects = listOf(exclusionRect) }
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 1f || h <= 1f) return
+
+        val split = h * SPLIT_RATIO
+        val r = 11f * dp
+        val radii = if (snappedRight) {
+            floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+        } else {
+            floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+        }
+
+        val col = mode.color
+        val halfStroke = 0.6f * dp
+        rectF.set(
+            if (snappedRight) halfStroke else -halfStroke,
+            halfStroke,
+            if (snappedRight) w + halfStroke else w - halfStroke,
+            h - halfStroke
+        )
+        pillPath.reset()
+        pillPath.addRoundRect(rectF, radii, Path.Direction.CW)
+
+        canvas.drawPath(pillPath, bgPaint)
+
+        val save = canvas.save()
+        canvas.clipPath(pillPath)
+
+        zoneWashPaint.color = Color.argb(38, Color.red(col), Color.green(col), Color.blue(col))
+        canvas.drawRect(0f, split, w, h, zoneWashPaint)
+
+        if (pressedZone == PressedZone.EXPAND) {
+            canvas.drawRect(0f, 0f, w, split, pressWashPaint)
+        } else if (pressedZone == PressedZone.TOGGLE) {
+            canvas.drawRect(0f, split, w, h, pressWashPaint)
+        }
+
+        canvas.drawLine(3.5f * dp, split, w - 3.5f * dp, split, dividerPaint)
+
+        val railX = if (snappedRight) 2.2f * dp else w - 2.2f * dp
+        railPaint.color = col
+        canvas.drawLine(railX, split + 6f * dp, railX, h - 7f * dp, railPaint)
+
+        canvas.restoreToCount(save)
+
+        borderPaint.color = Color.argb(165, Color.red(col), Color.green(col), Color.blue(col))
+        canvas.drawPath(pillPath, borderPaint)
+
+        val cx = w * 0.5f + (if (snappedRight) 0.8f * dp else -0.8f * dp)
+        val topCy = split * 0.52f
+        val chevW = 3.4f * dp
+        val chevH = 4.4f * dp
+        chevronPaint.color = if (pressedZone == PressedZone.EXPAND) ObsidianGlass.TEXT_PRIMARY else ObsidianGlass.TEXT_SECONDARY
+        iconPath.reset()
+        if (snappedRight) {
+            iconPath.moveTo(cx + chevW * 0.5f, topCy - chevH)
+            iconPath.lineTo(cx - chevW * 0.5f, topCy)
+            iconPath.lineTo(cx + chevW * 0.5f, topCy + chevH)
+        } else {
+            iconPath.moveTo(cx - chevW * 0.5f, topCy - chevH)
+            iconPath.lineTo(cx + chevW * 0.5f, topCy)
+            iconPath.lineTo(cx - chevW * 0.5f, topCy + chevH)
+        }
+        canvas.drawPath(iconPath, chevronPaint)
+
+        val botCy = split + (h - split) * 0.46f
+        iconStrokePaint.color = col
+
+        when (mode) {
+            ScrollDrawPillView.Mode.DRAW -> {
+                val s = 4.6f * dp
+                iconPath.reset()
+                iconPath.moveTo(cx - s * 0.85f, botCy + s * 0.85f)
+                iconPath.lineTo(cx - s * 0.65f, botCy + s * 0.15f)
+                iconPath.lineTo(cx + s * 0.45f, botCy - s * 0.95f)
+                iconPath.lineTo(cx + s * 0.95f, botCy - s * 0.45f)
+                iconPath.lineTo(cx - s * 0.15f, botCy + s * 0.65f)
+                iconPath.close()
+                canvas.drawPath(iconPath, iconStrokePaint)
+
+                dotPaint.color = inkColor or (0xFF shl 24)
+                canvas.drawCircle(cx, botCy + 10.5f * dp, 2.5f * dp, dotPaint)
+            }
+            ScrollDrawPillView.Mode.SCROLL -> {
+                val halfH = 7.2f * dp
+                val head = 3.1f * dp
+                canvas.drawLine(cx, botCy - halfH + 1f * dp, cx, botCy + halfH - 1f * dp, iconStrokePaint)
+                iconPath.reset()
+                iconPath.moveTo(cx - head, botCy - halfH + head + 0.5f * dp)
+                iconPath.lineTo(cx, botCy - halfH)
+                iconPath.lineTo(cx + head, botCy - halfH + head + 0.5f * dp)
+                canvas.drawPath(iconPath, iconStrokePaint)
+                iconPath.reset()
+                iconPath.moveTo(cx - head, botCy + halfH - head - 0.5f * dp)
+                iconPath.lineTo(cx, botCy + halfH)
+                iconPath.lineTo(cx + head, botCy + halfH - head - 0.5f * dp)
+                canvas.drawPath(iconPath, iconStrokePaint)
+            }
+            ScrollDrawPillView.Mode.SPEN_SPLIT -> {
+                val s = 4.2f * dp
+                iconPath.reset()
+                iconPath.moveTo(cx - s * 0.8f, botCy + s * 0.6f)
+                iconPath.lineTo(cx + s * 0.7f, botCy - s * 0.9f)
+                canvas.drawPath(iconPath, iconStrokePaint)
+                dotPaint.color = col
+                canvas.drawCircle(cx - s * 0.85f, botCy + s * 0.65f, 1.8f * dp, dotPaint)
+                canvas.drawLine(cx - 3.6f * dp, botCy + 9.2f * dp, cx + 3.6f * dp, botCy + 9.2f * dp, iconStrokePaint)
+            }
+        }
+    }
+
+    companion object {
+        const val WIDTH_DP = 22f
+        const val HEIGHT_DP = 84f
+        const val SPLIT_RATIO = 0.42f
     }
 }
 
