@@ -290,11 +290,19 @@ class InkAccessibilityService : AccessibilityService() {
 
     private fun performUnderlyingScroll(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
         val h = host ?: return
+        val canGesture = (serviceInfo?.capabilities ?: 0) and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0
+        if (!canGesture) {
+            // Android restricted gesture capability on this service -> switch immediately to live 120Hz SCROLL mode!
+            if (!h.isPassthrough) {
+                h.toggleModeFromEdgePeek()
+            }
+            return
+        }
         val path = Path().apply {
             moveTo(x1, y1)
             lineTo(x2, y2)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(70L, 350L))
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(70L, 320L))
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         h.setTemporaryPassthroughForGesture(true)
         mainHandler.postDelayed({
@@ -310,6 +318,9 @@ class InkAccessibilityService : AccessibilityService() {
             }.getOrDefault(false)
             if (!dispatched) {
                 h.setTemporaryPassthroughForGesture(false)
+                if (!h.isPassthrough) {
+                    h.toggleModeFromEdgePeek()
+                }
             }
         }, 16L)
     }

@@ -894,6 +894,7 @@ class InkCanvasView(context: Context) : View(context) {
                             multiTouchActive = true
                             multiTouchDownMs = event.eventTime
                             multiTouchMoved = false
+                            onStrokeStateChanged?.invoke(false)
                             var sx = 0f; var sy = 0f
                             for (i in 0 until event.pointerCount) {
                                 sx += event.getX(i) + offsetX
@@ -1017,14 +1018,14 @@ class InkCanvasView(context: Context) : View(context) {
                     activePointerId = MotionEvent.INVALID_POINTER_ID
                     onStrokeStateChanged?.invoke(false)
                     if (!cancelled) {
-                        if (wasMoved && dist >= 28f * dpLocal && maxPtrs == 2) {
+                        if (wasMoved && dist >= 24f * dpLocal && maxPtrs == 2) {
                             getLocationOnScreen(screenLoc)
                             val sx1 = multiTouchStartX + screenLoc[0]
                             val sy1 = multiTouchStartY + screenLoc[1]
                             val sx2 = multiTouchLastX + screenLoc[0]
                             val sy2 = multiTouchLastY + screenLoc[1]
-                            onTwoFingerScrollRequested?.invoke(sx1, sy1, sx2, sy2, dur.coerceIn(90L, 320L))
-                        } else if (!wasMoved && dur <= 320L) {
+                            onTwoFingerScrollRequested?.invoke(sx1, sy1, sx2, sy2, dur.coerceIn(85L, 280L))
+                        } else if (!wasMoved && dist < 14f * dpLocal && dur <= 240L) {
                             if (maxPtrs == 2 && canUndo()) {
                                 undo()
                                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

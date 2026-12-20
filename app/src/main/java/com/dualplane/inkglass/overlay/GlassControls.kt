@@ -187,6 +187,14 @@ class EdgePeekHandleView(context: Context) : View(context) {
             invalidate()
         }
 
+    var eraserActive: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     var snappedRight: Boolean = true
         set(value) {
             if (field != value) {
@@ -295,7 +303,7 @@ class EdgePeekHandleView(context: Context) : View(context) {
             floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
         }
 
-        val col = mode.color
+        val col = if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) ObsidianGlass.SEMANTIC_CORAL else mode.color
         val halfStroke = 0.6f * dp
         rectF.set(
             if (snappedRight) halfStroke else -halfStroke,

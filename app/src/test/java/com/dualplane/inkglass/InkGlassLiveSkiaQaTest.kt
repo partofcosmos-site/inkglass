@@ -584,10 +584,11 @@ class InkGlassLiveSkiaQaTest {
         assertTrue("Quick inward flick must keep dock hidden", host.isDockedEdgePeek)
         assertEquals("Quick inward flick must switch Pen -> Eraser", BrushType.ERASER, host.canvasView.activeBrush)
 
-        // 8 (v12.0.0). Single tap anywhere on edge handle cleanly restores full dock
+        // 8 (v12.1.0). Single tap on top chevron zone cleanly restores full dock
+        val topChevronY = edge.height * 0.20f
         val tTap = SystemClock.uptimeMillis() + 800L
-        val dt = MotionEvent.obtain(tTap, tTap, MotionEvent.ACTION_DOWN, 710f, 80f, 0)
-        val ut = MotionEvent.obtain(tTap, tTap + 40L, MotionEvent.ACTION_UP, 710f, 80f, 0)
+        val dt = MotionEvent.obtain(tTap, tTap, MotionEvent.ACTION_DOWN, 710f, topChevronY, 0)
+        val ut = MotionEvent.obtain(tTap, tTap + 40L, MotionEvent.ACTION_UP, 710f, topChevronY, 0)
         edge.dispatchTouchEvent(dt)
         edge.dispatchTouchEvent(ut)
         dt.recycle(); ut.recycle()

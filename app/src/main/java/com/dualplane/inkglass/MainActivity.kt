@@ -1,4 +1,4 @@
-﻿package com.dualplane.inkglass
+package com.dualplane.inkglass
 
 import android.app.Activity
 import android.content.Context
@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
         })
         nameLine.addView(TextView(this).apply {
-            text = "v12.0"
+            text = "v12.1"
             textSize = 10.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(ObsidianGlass.TEXT_MUTED)

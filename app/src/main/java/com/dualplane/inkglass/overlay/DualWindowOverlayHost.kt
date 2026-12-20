@@ -545,6 +545,7 @@ class DualWindowOverlayHost(
         if (::edgePeekView.isInitialized) {
             edgePeekView.mode = modePill.mode
             edgePeekView.inkColor = canvasView.activeColor
+            edgePeekView.eraserActive = canvasView.hardwareEraserHeld || canvasView.activeBrush == BrushType.ERASER
         }
     }
 
@@ -558,6 +559,9 @@ class DualWindowOverlayHost(
         }
         if (::eraserChip.isInitialized) {
             eraserChip.isToolActive = held || canvasView.activeBrush == BrushType.ERASER
+        }
+        if (::edgePeekView.isInitialized) {
+            edgePeekView.eraserActive = held || canvasView.activeBrush == BrushType.ERASER
         }
     }
 
@@ -750,7 +754,10 @@ class DualWindowOverlayHost(
         spotlightChip.isToolActive = (b == BrushType.SPOTLIGHT)
         redactChip.isToolActive = (b == BrushType.REDACT)
         calloutChip.isToolActive = (b == BrushType.CALLOUT)
-        eraserChip.isToolActive = (b == BrushType.ERASER)
+        eraserChip.isToolActive = (b == BrushType.ERASER) || canvasView.hardwareEraserHeld
+        if (::edgePeekView.isInitialized) {
+            edgePeekView.eraserActive = (b == BrushType.ERASER) || canvasView.hardwareEraserHeld
+        }
         if (::lassoChip.isInitialized) lassoChip.isToolActive = (b == BrushType.LASSO)
         if (::pasteChip.isInitialized) {
             val hasClip = canvasView.hasClipboardStrokes()
@@ -1053,7 +1060,7 @@ class DualWindowOverlayHost(
                 longFired = true
                 handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
                 handle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                toggleModeFromEdgePeek()
+                toggleQuickEraserFromEdge()
             }
         }
         handle.setOnTouchListener { _, ev ->
@@ -1145,9 +1152,12 @@ class DualWindowOverlayHost(
                                 InkSettings.saveEdgePeekAnchor(context, snapRight, yFrac)
                             }
                         } else {
-                            // Single tap anywhere on the sleek edge handle cleanly restores the dock (zero split-toggle sheet!)
                             handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            hideTopBarToEdge(false)
+                            if (handle.isPointInToggleZone(downLocalY)) {
+                                toggleModeFromEdgePeek()
+                            } else {
+                                hideTopBarToEdge(false)
+                            }
                         }
                     }
                     true
