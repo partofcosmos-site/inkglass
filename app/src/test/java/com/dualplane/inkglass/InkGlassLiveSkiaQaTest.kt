@@ -495,4 +495,67 @@ class InkGlassLiveSkiaQaTest {
         host.detach()
     }
 
+
+    @Test
+    fun v11RotationReclampAndInwardFlickWork() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().start().resume().get()
+        val host = DualWindowOverlayHost(
+            context = activity,
+            windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            stylusSplitCapable = false,
+            onCompositeScreenshotRequest = null,
+            onPassthroughModeChanged = null,
+            onCloseRequested = {}
+        )
+        host.attach(startInGlassPad = false)
+        layoutOverlay(host, 720, 1280)
+
+        // Hide to edge and force right-bezel snap
+        host.hideTopBarToEdge(true)
+        layoutOverlay(host, 720, 1280)
+        val edge = host.edgePeekView
+        edge.snappedRight = true
+        val peekW = edge.measuredWidth
+
+        // 1. Portrait -> Landscape rotation (1280x720): right-docked handle must stay flush to x = 1280 - peekW
+        host.reclampForBounds(1280, 720)
+        assertEquals("Right-bezel handle must re-snap flush on landscape rotation", 1280 - peekW, host.currentToolbarX())
+        assertTrue("Y must stay within landscape safe bounds", host.currentToolbarY() <= 720 - 110)
+
+        // 2. Landscape -> Portrait rotation (720x1280): must re-snap flush to x = 720 - peekW
+        host.reclampForBounds(720, 1280)
+        assertEquals("Right-bezel handle must re-snap flush on portrait rotation", 720 - peekW, host.currentToolbarX())
+
+        // 3. Left-bezel snap stays flush at x = 0 across rotation
+        edge.snappedRight = false
+        host.reclampForBounds(1280, 720)
+        assertEquals("Left-bezel handle must stay flush at x = 0", 0, host.currentToolbarX())
+
+        // 4. Diagonal vertical slide along bezel (small dx, large dy) must NOT expand full dock
+        val t0 = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 10f, 80f, 0)
+        val moveDiag = MotionEvent.obtain(t0, t0 + 30L, MotionEvent.ACTION_MOVE, 50f, 180f, 0)
+        val upDiag = MotionEvent.obtain(t0, t0 + 60L, MotionEvent.ACTION_UP, 50f, 180f, 0)
+        edge.dispatchTouchEvent(down)
+        edge.dispatchTouchEvent(moveDiag)
+        edge.dispatchTouchEvent(upDiag)
+        down.recycle(); moveDiag.recycle(); upDiag.recycle()
+        assertTrue("Diagonal vertical drag must keep dock hidden", host.isDockedEdgePeek)
+
+        // 5. Crisp horizontal inward flick (>38dp inward from left edge) must expand full dock
+        edge.snappedRight = false
+        val t1 = SystemClock.uptimeMillis() + 100L
+        val d2 = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 10f, 80f, 0)
+        val m2 = MotionEvent.obtain(t1, t1 + 30L, MotionEvent.ACTION_MOVE, 130f, 82f, 0)
+        val u2 = MotionEvent.obtain(t1, t1 + 60L, MotionEvent.ACTION_UP, 130f, 82f, 0)
+        edge.dispatchTouchEvent(d2)
+        edge.dispatchTouchEvent(m2)
+        edge.dispatchTouchEvent(u2)
+        d2.recycle(); m2.recycle(); u2.recycle()
+        assertFalse("Horizontal inward flick must restore full dock", host.isDockedEdgePeek)
+        assertEquals(View.GONE, edge.visibility)
+
+        host.detach()
+    }
+
 }

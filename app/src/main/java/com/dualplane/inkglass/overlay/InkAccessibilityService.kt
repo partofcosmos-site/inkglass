@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PixelFormat
@@ -446,6 +447,11 @@ class InkAccessibilityService : AccessibilityService() {
             runCatching { wm?.removeViewImmediate(v) }
             hoverCornerView = null
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        mainHandler.post { host?.reclampForDisplayChange() }
     }
 
     override fun onDestroy() {

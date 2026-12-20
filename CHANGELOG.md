@@ -2,6 +2,27 @@
 
 All notable changes to **InkGlass** live here.
 
+## [11.1.1] - 2026-12-20
+### Added & Hardened
+- **Orientation & Split-Screen Bezel Re-Snap (`DualWindowOverlayHost.kt`, `InkAccessibilityService.kt`, `InkOverlayService.kt`):** Added `reclampForDisplayChange()` wired into `onConfigurationChanged()` so the hidden Split-Bezel Edge Handle stays flush to its left/right bezel and vertically inside safe bounds across portrait/landscape rotations and multi-window resizes.
+- **Adversarial Skia QA Coverage (`InkGlassLiveSkiaQaTest.kt`):** Added `v11RotationReclampAndInwardFlickWork()` verifying portrait-to-landscape-to-portrait bezel re-snap, horizontal inward-flick dock restore, and diagonal vertical-slide false-expand rejection.
+
+## [11.1.0] - 2026-12-19
+### Added
+- **Zero-Footprint Split-Bezel Edge Handle (`GlassControls.kt`, `DualWindowOverlayHost.kt`):** Replaced the plain hidden edge tab with a flush `22dp x 84dp` Obsidian capsule divided into two zones:
+  - **Bottom Zone (58%):** Glowing semantic rail + vector mode icon (`DRAW` pen nib + active ink color dot, `SCROLL` vertical arrows, `S PEN` split nib). **1-tap** toggles `DRAW <-> SCROLL` (and auto-unhides Eye-hidden ink) **without expanding the full dock**.
+  - **Top Zone (42%):** Inward chevron (`<` / `>`) ? **1-tap** or horizontal inward flick restores the full dock.
+  - **Android Edge-Back Shield:** Registers `systemGestureExclusionRects` on API 29+ and uses `10dp` drag slop with magnetic left/right edge snap.
+- **Compact Narrow-Phone Row 2 (`DualWindowOverlayHost.kt`):** Adaptive `<420dp` Row 2 pill sizing so the full 2-row dock fits comfortably inside `360dp` portrait screens.
+
+## [11.0.0] - 2026-12-19
+### Added
+- **OmniRoute Gemini 4 Primary Gateway + Gemini App & Live Handoff (`InkAiClient.kt`, `GeminiAppHandoff.kt`):** Added Tier 1 primary multimodal SSE routing (`G4 Hydro`, `G4 Neon`, `G4 Carbon`) plus 1-tap Gemini App handoff (`FileProvider` PNG + prompt) and Live voice handoff.
+
+## [10.0.0] - 2026-12-18
+### Added
+- **Visible Page Deletion + Visual Page Manager with Undo (`DualWindowOverlayHost.kt`):** Added inline `-Pg`, visual page drawer with duplicate/delete actions, and 1-tap Undo recovery banner.
+
 ## [9.0.0] - 2026-12-17
 ### Changed
 - **Paid-App Flagship UI & UX Redesign (`MainActivity.kt`, `DualWindowOverlayHost.kt`, `AiResultSheetView.kt`):**

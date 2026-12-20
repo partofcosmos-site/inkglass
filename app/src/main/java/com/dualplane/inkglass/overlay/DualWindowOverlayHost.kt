@@ -558,6 +558,57 @@ class DualWindowOverlayHost(
         showStatusBanner(title, sub, durationMs = 1500L)
     }
 
+    fun currentToolbarX(): Int = if (::toolbarParams.isInitialized) toolbarParams.x else 0
+    fun currentToolbarY(): Int = if (::toolbarParams.isInitialized) toolbarParams.y else 0
+
+    fun reclampForDisplayChange() {
+        if (!isAttached) return
+        val b = wm.currentWindowMetrics.bounds
+        reclampForBounds(b.width(), b.height())
+    }
+
+    internal fun reclampForBounds(boundsW: Int, boundsH: Int) {
+        if (!isAttached || boundsW <= 0 || boundsH <= 0) return
+        when {
+            isDockedEdgePeek -> {
+                val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
+                val minY = (48 * dp).toInt()
+                val maxY = (boundsH - (110 * dp).toInt()).coerceAtLeast(minY)
+                toolbarParams.x = if (edgePeekView.snappedRight) (boundsW - peekW).coerceAtLeast(0) else 0
+                toolbarParams.y = toolbarParams.y.coerceIn(minY, maxY)
+            }
+            isCollapsedToOrb -> {
+                val orbPx = (46 * dp).toInt()
+                val padX = (8 * dp).toInt()
+                val minY = (48 * dp).toInt()
+                val maxY = (boundsH - orbPx - (48 * dp).toInt()).coerceAtLeast(minY)
+                val snapRight = (toolbarParams.x + orbPx / 2) >= boundsW / 2
+                toolbarParams.x = if (snapRight) (boundsW - orbPx - padX).coerceAtLeast(0) else padX
+                toolbarParams.y = toolbarParams.y.coerceIn(minY, maxY)
+            }
+            else -> {
+                val dockW = if (toolbarView.width > 0) toolbarView.width else (348 * dp).toInt()
+                val dockH = if (toolbarView.height > 0) toolbarView.height else (72 * dp).toInt()
+                val maxX = (boundsW - dockW).coerceAtLeast(0)
+                val minY = (24 * dp).toInt()
+                val maxY = (boundsH - dockH - (24 * dp).toInt()).coerceAtLeast(minY)
+                toolbarParams.x = toolbarParams.x.coerceIn(0, maxX)
+                toolbarParams.y = toolbarParams.y.coerceIn(minY, maxY)
+            }
+        }
+        runCatching { wm.updateViewLayout(toolbarView, toolbarParams) }
+
+        if (isGlassPad) {
+            val minW = (220 * dp).toInt().coerceAtMost(boundsW)
+            val minH = (160 * dp).toInt().coerceAtMost(boundsH)
+            canvasParams.width = canvasParams.width.coerceIn(minW, boundsW)
+            canvasParams.height = canvasParams.height.coerceIn(minH, boundsH)
+            canvasParams.x = canvasParams.x.coerceIn(0, (boundsW - canvasParams.width).coerceAtLeast(0))
+            canvasParams.y = canvasParams.y.coerceIn(0, (boundsH - canvasParams.height).coerceAtLeast(0))
+            runCatching { wm.updateViewLayout(canvasContainer, canvasParams) }
+        }
+    }
+
     fun hideTopBarToEdge(hide: Boolean) {
         isDockedEdgePeek = hide
         isCollapsedToOrb = false

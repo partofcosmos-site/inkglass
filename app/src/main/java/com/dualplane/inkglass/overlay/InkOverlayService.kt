@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.os.IBinder
 import android.view.WindowManager
 import androidx.core.app.ServiceCompat
@@ -59,6 +60,11 @@ class InkOverlayService : Service() {
         isActive = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        host?.reclampForDisplayChange()
     }
 
     override fun onDestroy() {
