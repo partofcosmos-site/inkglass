@@ -2,6 +2,11 @@
 
 All notable changes to **InkGlass** live here.
 
+## [11.2.0] - 2026-12-20
+### Added & Fixed
+- **Persistent Bezel Side & Thumb-Height Memory (`InkSettings.kt`, `DualWindowOverlayHost.kt`):** Remembers your chosen left/right bezel side and proportional vertical thumb height (`Y` fraction) across Hide/Show cycles and overlay restarts, with natural right-thumb default on centered docks.
+- **Unblocked Cross-Screen Edge Drag vs Quick Inward Flick (`DualWindowOverlayHost.kt`):** Fixed a drag conflict where dragging the hidden handle horizontally across the screen to the opposite bezel was intercepted mid-drag by the inward-flick expand gesture. Quick short inward flicks (`36dp..42%` width, `<=340ms`) still expand the full dock, while dragging past the screen midpoint cleanly docks and saves on the opposite bezel.
+
 ## [11.1.1] - 2026-12-20
 ### Added & Hardened
 - **Orientation & Split-Screen Bezel Re-Snap (`DualWindowOverlayHost.kt`, `InkAccessibilityService.kt`, `InkOverlayService.kt`):** Added `reclampForDisplayChange()` wired into `onConfigurationChanged()` so the hidden Split-Bezel Edge Handle stays flush to its left/right bezel and vertically inside safe bounds across portrait/landscape rotations and multi-window resizes.

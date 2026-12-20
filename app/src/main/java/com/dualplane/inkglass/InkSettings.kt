@@ -16,6 +16,8 @@ object InkSettings {
     private const val KEY_AI_WORKER_URL = "ai_worker_url"
     private const val KEY_AI_GEMINI_KEY = "ai_gemini_key"
     private const val KEY_AI_TTS_AUTO = "ai_tts_auto"
+    private const val KEY_EDGE_SNAPPED_RIGHT = "edge_peek_snapped_right"
+    private const val KEY_EDGE_Y_FRAC = "edge_peek_y_frac"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -60,6 +62,29 @@ object InkSettings {
 
     fun setAiTtsAutoEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AI_TTS_AUTO, enabled).apply()
+    }
+
+    fun hasSavedEdgePeek(context: Context): Boolean =
+        prefs(context).getFloat(KEY_EDGE_Y_FRAC, -1f) >= 0f
+
+    fun isEdgePeekSnappedRight(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EDGE_SNAPPED_RIGHT, true)
+
+    fun getEdgePeekYFrac(context: Context): Float =
+        prefs(context).getFloat(KEY_EDGE_Y_FRAC, -1f)
+
+    fun saveEdgePeekAnchor(context: Context, snappedRight: Boolean, yFrac: Float) {
+        prefs(context).edit()
+            .putBoolean(KEY_EDGE_SNAPPED_RIGHT, snappedRight)
+            .putFloat(KEY_EDGE_Y_FRAC, yFrac.coerceIn(0.06f, 0.88f))
+            .apply()
+    }
+
+    fun clearSavedEdgePeek(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_EDGE_SNAPPED_RIGHT)
+            .remove(KEY_EDGE_Y_FRAC)
+            .apply()
     }
 
     fun hasAiConfigured(context: Context): Boolean =

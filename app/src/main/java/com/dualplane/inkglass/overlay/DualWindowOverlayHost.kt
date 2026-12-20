@@ -1,5 +1,6 @@
 package com.dualplane.inkglass.overlay
 
+import com.dualplane.inkglass.InkSettings
 import com.dualplane.inkglass.ai.GeminiAppHandoff
 
 import android.content.Context
@@ -13,6 +14,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -622,13 +624,25 @@ class DualWindowOverlayHost(
             miniOrbView.visibility = View.GONE
             edgePeekView.visibility = View.VISIBLE
             val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
-            val dockW = if (fullDockLayout.width > 0) fullDockLayout.width else (340 * dp).toInt()
-            val snapRight = (toolbarParams.x + dockW / 2) >= b.width() / 2
+            val minY = (48 * dp).toInt()
+            val maxY = (b.height() - (110 * dp).toInt()).coerceAtLeast(minY)
+            val hasSaved = InkSettings.hasSavedEdgePeek(context)
+            val snapRight = if (hasSaved) {
+                InkSettings.isEdgePeekSnappedRight(context)
+            } else {
+                val dockW = if (fullDockLayout.width > 0) fullDockLayout.width else (340 * dp).toInt()
+                (toolbarParams.x + dockW / 2) >= (b.width() * 0.45f).roundToInt()
+            }
+            val targetY = if (hasSaved) {
+                (InkSettings.getEdgePeekYFrac(context) * b.height()).roundToInt()
+            } else {
+                toolbarParams.y
+            }
             edgePeekView.snappedRight = snapRight
             edgePeekView.pressedZone = EdgePeekHandleView.PressedZone.NONE
             syncModePill()
             toolbarParams.x = if (snapRight) (b.width() - peekW).coerceAtLeast(0) else 0
-            toolbarParams.y = toolbarParams.y.coerceIn((64 * dp).toInt(), (b.height() - (120 * dp).toInt()).coerceAtLeast((64 * dp).toInt()))
+            toolbarParams.y = targetY.coerceIn(minY, maxY)
         } else {
             edgePeekView.visibility = View.GONE
             miniOrbView.visibility = View.GONE
@@ -991,12 +1005,13 @@ class DualWindowOverlayHost(
 
     private fun attachEdgePeekListener(handle: EdgePeekHandleView) {
         var downRawX = 0f; var downRawY = 0f; var downLocalY = 0f
+        var downTimeMs = 0L
         var startX = 0; var startY = 0
-        var moved = false; var longFired = false; var inwardExpanded = false
+        var moved = false; var longFired = false
         val slopPx = 10f * dp
-        val inwardFlickPx = 38f * dp
+        val inwardFlickMinPx = 36f * dp
         val lpRunnable = Runnable {
-            if (!moved && !inwardExpanded) {
+            if (!moved) {
                 longFired = true
                 handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
                 handle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -1007,8 +1022,9 @@ class DualWindowOverlayHost(
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = ev.rawX; downRawY = ev.rawY; downLocalY = ev.y
+                    downTimeMs = ev.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
                     startX = toolbarParams.x; startY = toolbarParams.y
-                    moved = false; longFired = false; inwardExpanded = false
+                    moved = false; longFired = false
                     handle.pressedZone = if (handle.isPointInToggleZone(ev.y)) {
                         EdgePeekHandleView.PressedZone.TOGGLE
                     } else {
@@ -1025,33 +1041,45 @@ class DualWindowOverlayHost(
                         handler.removeCallbacks(lpRunnable)
                         handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
                     }
-                    if (moved && !inwardExpanded && !longFired) {
-                        val inwardDx = if (handle.snappedRight) -dx else dx
-                        if (inwardDx > inwardFlickPx && abs(dx) > abs(dy) * 1.8f) {
-                            inwardExpanded = true
-                            handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            hideTopBarToEdge(false)
-                        } else {
-                            moveToolbarBy(startX, startY, dx.toInt(), dy.toInt())
-                        }
+                    if (moved && !longFired) {
+                        moveToolbarBy(startX, startY, dx.toInt(), dy.toInt())
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(lpRunnable)
                     handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
-                    if (!inwardExpanded && !longFired) {
+                    if (!longFired) {
                         if (moved) {
                             val b = wm.currentWindowMetrics.bounds
                             val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
-                            val snapRight = (toolbarParams.x + peekW / 2) >= b.width() / 2
-                            handle.snappedRight = snapRight
-                            toolbarParams.x = if (snapRight) (b.width() - peekW).coerceAtLeast(0) else 0
-                            toolbarParams.y = toolbarParams.y.coerceIn(
-                                (48 * dp).toInt(),
-                                (b.height() - (110 * dp).toInt()).coerceAtLeast((48 * dp).toInt())
-                            )
-                            if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
+                            val dx = ev.rawX - downRawX
+                            val dy = ev.rawY - downRawY
+                            val upTimeMs = ev.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+                            val elapsedMs = (upTimeMs - downTimeMs).coerceAtLeast(0L)
+                            val inwardDx = if (handle.snappedRight) -dx else dx
+                            val maxFlickPx = (b.width() * 0.42f).coerceAtLeast(inwardFlickMinPx + 20f * dp)
+                            val crossedMidpoint = ((toolbarParams.x + peekW / 2) >= b.width() / 2) != handle.snappedRight
+
+                            if (!crossedMidpoint &&
+                                inwardDx >= inwardFlickMinPx &&
+                                inwardDx <= maxFlickPx &&
+                                abs(dx) > abs(dy) * 1.8f &&
+                                elapsedMs <= 340L
+                            ) {
+                                handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                hideTopBarToEdge(false)
+                            } else {
+                                val snapRight = (toolbarParams.x + peekW / 2) >= b.width() / 2
+                                handle.snappedRight = snapRight
+                                toolbarParams.x = if (snapRight) (b.width() - peekW).coerceAtLeast(0) else 0
+                                val minY = (48 * dp).toInt()
+                                val maxY = (b.height() - (110 * dp).toInt()).coerceAtLeast(minY)
+                                toolbarParams.y = toolbarParams.y.coerceIn(minY, maxY)
+                                if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
+                                val yFrac = if (b.height() > 0) toolbarParams.y.toFloat() / b.height().toFloat() else 0.35f
+                                InkSettings.saveEdgePeekAnchor(context, snapRight, yFrac)
+                            }
                         } else {
                             handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             if (handle.isPointInToggleZone(downLocalY)) {

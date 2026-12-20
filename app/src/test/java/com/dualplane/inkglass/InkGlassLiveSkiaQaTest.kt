@@ -542,19 +542,43 @@ class InkGlassLiveSkiaQaTest {
         down.recycle(); moveDiag.recycle(); upDiag.recycle()
         assertTrue("Diagonal vertical drag must keep dock hidden", host.isDockedEdgePeek)
 
-        // 5. Crisp horizontal inward flick (>38dp inward from left edge) must expand full dock
+        // 5. Deliberate cross-screen drag from left bezel to right bezel must snap RIGHT and persist anchor (NOT expand!)
+        InkSettings.clearSavedEdgePeek(activity)
         edge.snappedRight = false
-        val t1 = SystemClock.uptimeMillis() + 100L
-        val d2 = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 10f, 80f, 0)
-        val m2 = MotionEvent.obtain(t1, t1 + 30L, MotionEvent.ACTION_MOVE, 130f, 82f, 0)
-        val u2 = MotionEvent.obtain(t1, t1 + 60L, MotionEvent.ACTION_UP, 130f, 82f, 0)
+        host.reclampForBounds(720, 1280)
+        val tDrag = SystemClock.uptimeMillis() + 100L
+        val dd1 = MotionEvent.obtain(tDrag, tDrag, MotionEvent.ACTION_DOWN, 10f, 80f, 0)
+        val dm1 = MotionEvent.obtain(tDrag, tDrag + 160L, MotionEvent.ACTION_MOVE, 650f, 420f, 0)
+        val du1 = MotionEvent.obtain(tDrag, tDrag + 380L, MotionEvent.ACTION_UP, 650f, 420f, 0)
+        edge.dispatchTouchEvent(dd1)
+        edge.dispatchTouchEvent(dm1)
+        edge.dispatchTouchEvent(du1)
+        dd1.recycle(); dm1.recycle(); du1.recycle()
+        assertTrue("Cross-screen drag must stay docked on opposite bezel", host.isDockedEdgePeek)
+        assertTrue("Handle must snap to RIGHT bezel after dragging across screen", edge.snappedRight)
+        assertTrue("Bezel anchor must persist in InkSettings", InkSettings.hasSavedEdgePeek(activity))
+        assertTrue("Persisted bezel side must be RIGHT", InkSettings.isEdgePeekSnappedRight(activity))
+
+        // 6. Expand dock and hide again -> must restore remembered RIGHT bezel & Y height
+        host.hideTopBarToEdge(false)
+        assertFalse(host.isDockedEdgePeek)
+        host.hideTopBarToEdge(true)
+        assertTrue(host.isDockedEdgePeek)
+        assertTrue("Re-hiding dock must restore saved RIGHT bezel", edge.snappedRight)
+
+        // 7. Quick short horizontal inward flick from RIGHT edge (leftward ~110px in 80ms) must expand full dock
+        val t1 = SystemClock.uptimeMillis() + 600L
+        val d2 = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 710f, 80f, 0)
+        val m2 = MotionEvent.obtain(t1, t1 + 40L, MotionEvent.ACTION_MOVE, 590f, 82f, 0)
+        val u2 = MotionEvent.obtain(t1, t1 + 80L, MotionEvent.ACTION_UP, 590f, 82f, 0)
         edge.dispatchTouchEvent(d2)
         edge.dispatchTouchEvent(m2)
         edge.dispatchTouchEvent(u2)
         d2.recycle(); m2.recycle(); u2.recycle()
-        assertFalse("Horizontal inward flick must restore full dock", host.isDockedEdgePeek)
+        assertFalse("Quick horizontal inward flick must restore full dock", host.isDockedEdgePeek)
         assertEquals(View.GONE, edge.visibility)
 
+        InkSettings.clearSavedEdgePeek(activity)
         host.detach()
     }
 
