@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
         })
         nameLine.addView(TextView(this).apply {
-            text = "v12.1"
+            text = "v12.2"
             textSize = 10.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(ObsidianGlass.TEXT_MUTED)

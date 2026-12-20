@@ -429,8 +429,8 @@ class InkGlassLiveSkiaQaTest {
         assertTrue("Should be docked to edge peek", host.isDockedEdgePeek)
         assertEquals(View.VISIBLE, host.edgePeekView.visibility)
         assertTrue(
-            "Edge handle width (${host.edgePeekView.measuredWidth}px) must stay whisper-thin (<= 46px on xhdpi)",
-            host.edgePeekView.measuredWidth <= 46
+            "Edge sidebar width (${host.edgePeekView.measuredWidth}px) must stay razor-thin (<= 60px on xhdpi)",
+            host.edgePeekView.measuredWidth <= 60
         )
         assertEquals(com.dualplane.inkglass.overlay.ScrollDrawPillView.Mode.SCROLL, host.edgePeekView.mode)
 
@@ -485,8 +485,21 @@ class InkGlassLiveSkiaQaTest {
         assertFalse("Canvas must now be touchable (DRAW)", host.isPassthrough)
         assertTrue("Dock must still stay hidden", host.isDockedEdgePeek)
 
+        // Scenario 4b (v12.2.0): Tap visible ERASER slot (63% height) -> toggles Eraser <-> Pen while dock stays hidden!
+        host.canvasView.activeBrush = BrushType.PEN
+        val eraserY = edge.height * 0.63f
+        val te = SystemClock.uptimeMillis() + 180L
+        val de = MotionEvent.obtain(te, te, MotionEvent.ACTION_DOWN, tapX, eraserY, 0)
+        val ue = MotionEvent.obtain(te, te + 40L, MotionEvent.ACTION_UP, tapX, eraserY, 0)
+        edge.dispatchTouchEvent(de)
+        edge.dispatchTouchEvent(ue)
+        de.recycle(); ue.recycle()
+        assertEquals("Tapping visible Eraser slot must activate ERASER", BrushType.ERASER, host.canvasView.activeBrush)
+        assertTrue("Dock must stay hidden after tapping Eraser slot", host.isDockedEdgePeek)
+        assertTrue("Edge sidebar must light up coral-red for Eraser", edge.eraserActive)
+
         // Scenario 5: Tap TOP chevron zone -> restores full dock cleanly!
-        val topY = edge.height * 0.20f
+        val topY = edge.height * 0.11f
         val t2 = SystemClock.uptimeMillis() + 200L
         val d3 = MotionEvent.obtain(t2, t2, MotionEvent.ACTION_DOWN, tapX, topY, 0)
         val u3 = MotionEvent.obtain(t2, t2 + 40L, MotionEvent.ACTION_UP, tapX, topY, 0)
@@ -525,7 +538,7 @@ class InkGlassLiveSkiaQaTest {
         // 1. Portrait -> Landscape rotation (1280x720): right-docked handle must stay flush to x = 1280 - peekW
         host.reclampForBounds(1280, 720)
         assertEquals("Right-bezel handle must re-snap flush on landscape rotation", 1280 - peekW, host.currentToolbarX())
-        assertTrue("Y must stay within landscape safe bounds", host.currentToolbarY() <= 720 - 110)
+        assertTrue("Y must stay within landscape safe bounds", host.currentToolbarY() <= 720 - 176)
 
         // 2. Landscape -> Portrait rotation (720x1280): must re-snap flush to x = 720 - peekW
         host.reclampForBounds(720, 1280)
@@ -585,7 +598,7 @@ class InkGlassLiveSkiaQaTest {
         assertEquals("Quick inward flick must switch Pen -> Eraser", BrushType.ERASER, host.canvasView.activeBrush)
 
         // 8 (v12.1.0). Single tap on top chevron zone cleanly restores full dock
-        val topChevronY = edge.height * 0.20f
+        val topChevronY = edge.height * 0.11f
         val tTap = SystemClock.uptimeMillis() + 800L
         val dt = MotionEvent.obtain(tTap, tTap, MotionEvent.ACTION_DOWN, 710f, topChevronY, 0)
         val ut = MotionEvent.obtain(tTap, tTap + 40L, MotionEvent.ACTION_UP, 710f, topChevronY, 0)

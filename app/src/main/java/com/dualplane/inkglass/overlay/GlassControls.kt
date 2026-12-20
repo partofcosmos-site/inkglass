@@ -167,14 +167,14 @@ class ScrollDrawPillView(context: Context) : View(context) {
  */
 class EdgePeekHandleView(context: Context) : View(context) {
 
-    enum class PressedZone { NONE, EXPAND, TOGGLE }
+    enum class PressedZone { NONE, EXPAND, TOGGLE, ERASER, UNDO }
 
     var mode: ScrollDrawPillView.Mode = ScrollDrawPillView.Mode.DRAW
         set(value) {
             if (field != value) {
                 field = value
-                animate().scaleX(0.90f).scaleY(0.94f).setDuration(55).withEndAction {
-                    animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+                animate().scaleX(0.92f).scaleY(0.96f).setDuration(55).withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(105).start()
                 }.start()
             }
             updateAccessibilityDesc()
@@ -188,6 +188,14 @@ class EdgePeekHandleView(context: Context) : View(context) {
         }
 
     var eraserActive: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var canUndo: Boolean = false
         set(value) {
             if (field != value) {
                 field = value
@@ -219,12 +227,12 @@ class EdgePeekHandleView(context: Context) : View(context) {
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0xEE0B0D12.toInt()
+        color = 0xF00B0D12.toInt()
     }
     private val zoneWashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val pressWashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0x26FFFFFF
+        color = 0x2EFFFFFF
     }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -232,26 +240,26 @@ class EdgePeekHandleView(context: Context) : View(context) {
     }
     private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 0.9f * dp
-        color = 0x33FFFFFF
+        strokeWidth = 0.85f * dp
+        color = 0x2EFFFFFF
     }
     private val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = 2.6f * dp
+        strokeWidth = 2.8f * dp
     }
     private val chevronPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = 1.65f * dp
+        strokeWidth = 1.7f * dp
         color = ObsidianGlass.TEXT_SECONDARY
     }
     private val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = 1.6f * dp
+        strokeWidth = 1.65f * dp
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
@@ -261,12 +269,21 @@ class EdgePeekHandleView(context: Context) : View(context) {
         updateAccessibilityDesc()
     }
 
-    fun splitY(): Float = height * SPLIT_RATIO
+    fun zoneForY(localY: Float): PressedZone {
+        val h = height.toFloat().coerceAtLeast(1f)
+        val frac = localY / h
+        return when {
+            frac < SLOT_1_END -> PressedZone.EXPAND
+            frac < SLOT_2_END -> PressedZone.TOGGLE
+            frac < SLOT_3_END -> PressedZone.ERASER
+            else -> PressedZone.UNDO
+        }
+    }
 
-    fun isPointInToggleZone(localY: Float): Boolean = localY >= splitY()
+    fun isPointInToggleZone(localY: Float): Boolean = zoneForY(localY) == PressedZone.TOGGLE
 
     private fun updateAccessibilityDesc() {
-        contentDescription = "InkGlass edge handle (${mode.label}). Tap top chevron to expand bar, tap bottom icon to toggle Draw or Scroll."
+        contentDescription = "InkGlass quick sidebar (${mode.label}). 4 buttons: Expand dock, Draw/Scroll toggle, Eraser toggle, Undo."
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -295,15 +312,23 @@ class EdgePeekHandleView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 1f || h <= 1f) return
 
-        val split = h * SPLIT_RATIO
-        val r = 11f * dp
+        val y1 = h * SLOT_1_END
+        val y2 = h * SLOT_2_END
+        val y3 = h * SLOT_3_END
+        val r = 12f * dp
         val radii = if (snappedRight) {
             floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
         } else {
             floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
         }
 
-        val col = if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) ObsidianGlass.SEMANTIC_CORAL else mode.color
+        val modeCol = mode.color
+        val activeBorderCol = if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) {
+            ObsidianGlass.SEMANTIC_CORAL
+        } else {
+            modeCol
+        }
+
         val halfStroke = 0.6f * dp
         rectF.set(
             if (snappedRight) halfStroke else -halfStroke,
@@ -313,99 +338,155 @@ class EdgePeekHandleView(context: Context) : View(context) {
         )
         pillPath.reset()
         pillPath.addRoundRect(rectF, radii, Path.Direction.CW)
-
         canvas.drawPath(pillPath, bgPaint)
 
         val save = canvas.save()
         canvas.clipPath(pillPath)
 
-        zoneWashPaint.color = Color.argb(38, Color.red(col), Color.green(col), Color.blue(col))
-        canvas.drawRect(0f, split, w, h, zoneWashPaint)
-
-        if (pressedZone == PressedZone.EXPAND) {
-            canvas.drawRect(0f, 0f, w, split, pressWashPaint)
-        } else if (pressedZone == PressedZone.TOGGLE) {
-            canvas.drawRect(0f, split, w, h, pressWashPaint)
+        // Subtle active glow wash on the active slot (Slot 2 for Draw/Scroll, Slot 3 for Eraser)
+        if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) {
+            zoneWashPaint.color = Color.argb(48, Color.red(ObsidianGlass.SEMANTIC_CORAL), Color.green(ObsidianGlass.SEMANTIC_CORAL), Color.blue(ObsidianGlass.SEMANTIC_CORAL))
+            canvas.drawRect(0f, y2, w, y3, zoneWashPaint)
+        } else {
+            zoneWashPaint.color = Color.argb(38, Color.red(modeCol), Color.green(modeCol), Color.blue(modeCol))
+            canvas.drawRect(0f, y1, w, y2, zoneWashPaint)
         }
 
-        canvas.drawLine(3.5f * dp, split, w - 3.5f * dp, split, dividerPaint)
+        // Tactile press highlight per slot
+        when (pressedZone) {
+            PressedZone.EXPAND -> canvas.drawRect(0f, 0f, w, y1, pressWashPaint)
+            PressedZone.TOGGLE -> canvas.drawRect(0f, y1, w, y2, pressWashPaint)
+            PressedZone.ERASER -> canvas.drawRect(0f, y2, w, y3, pressWashPaint)
+            PressedZone.UNDO -> canvas.drawRect(0f, y3, w, h, pressWashPaint)
+            PressedZone.NONE -> Unit
+        }
 
+        // Crisp hairline dividers between the 4 visible buttons
+        canvas.drawLine(4f * dp, y1, w - 4f * dp, y1, dividerPaint)
+        canvas.drawLine(4f * dp, y2, w - 4f * dp, y2, dividerPaint)
+        canvas.drawLine(4f * dp, y3, w - 4f * dp, y3, dividerPaint)
+
+        // Active accent rail on inner edge of the active slot
         val railX = if (snappedRight) 2.2f * dp else w - 2.2f * dp
-        railPaint.color = col
-        canvas.drawLine(railX, split + 6f * dp, railX, h - 7f * dp, railPaint)
+        if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) {
+            railPaint.color = ObsidianGlass.SEMANTIC_CORAL
+            canvas.drawLine(railX, y2 + 6f * dp, railX, y3 - 6f * dp, railPaint)
+        } else {
+            railPaint.color = modeCol
+            canvas.drawLine(railX, y1 + 6f * dp, railX, y2 - 6f * dp, railPaint)
+        }
 
         canvas.restoreToCount(save)
 
-        borderPaint.color = Color.argb(165, Color.red(col), Color.green(col), Color.blue(col))
+        borderPaint.color = Color.argb(155, Color.red(activeBorderCol), Color.green(activeBorderCol), Color.blue(activeBorderCol))
         canvas.drawPath(pillPath, borderPaint)
 
-        val cx = w * 0.5f + (if (snappedRight) 0.8f * dp else -0.8f * dp)
-        val topCy = split * 0.52f
-        val chevW = 3.4f * dp
-        val chevH = 4.4f * dp
+        val cx = w * 0.5f + (if (snappedRight) 0.9f * dp else -0.9f * dp)
+
+        // === SLOT 1: Expand Chevron (< / >) ===
+        val cy1 = y1 * 0.52f
+        val chevW = 3.8f * dp
+        val chevH = 4.6f * dp
         chevronPaint.color = if (pressedZone == PressedZone.EXPAND) ObsidianGlass.TEXT_PRIMARY else ObsidianGlass.TEXT_SECONDARY
         iconPath.reset()
         if (snappedRight) {
-            iconPath.moveTo(cx + chevW * 0.5f, topCy - chevH)
-            iconPath.lineTo(cx - chevW * 0.5f, topCy)
-            iconPath.lineTo(cx + chevW * 0.5f, topCy + chevH)
+            iconPath.moveTo(cx + chevW * 0.5f, cy1 - chevH)
+            iconPath.lineTo(cx - chevW * 0.5f, cy1)
+            iconPath.lineTo(cx + chevW * 0.5f, cy1 + chevH)
         } else {
-            iconPath.moveTo(cx - chevW * 0.5f, topCy - chevH)
-            iconPath.lineTo(cx + chevW * 0.5f, topCy)
-            iconPath.lineTo(cx - chevW * 0.5f, topCy + chevH)
+            iconPath.moveTo(cx - chevW * 0.5f, cy1 - chevH)
+            iconPath.lineTo(cx + chevW * 0.5f, cy1)
+            iconPath.lineTo(cx - chevW * 0.5f, cy1 + chevH)
         }
         canvas.drawPath(iconPath, chevronPaint)
 
-        val botCy = split + (h - split) * 0.46f
-        iconStrokePaint.color = col
-
+        // === SLOT 2: DRAW / SCROLL Mode Toggle ===
+        val cy2 = (y1 + y2) * 0.5f
+        iconStrokePaint.color = if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) ObsidianGlass.TEXT_MUTED else modeCol
         when (mode) {
             ScrollDrawPillView.Mode.DRAW -> {
-                val s = 4.6f * dp
+                val s = 4.8f * dp
                 iconPath.reset()
-                iconPath.moveTo(cx - s * 0.85f, botCy + s * 0.85f)
-                iconPath.lineTo(cx - s * 0.65f, botCy + s * 0.15f)
-                iconPath.lineTo(cx + s * 0.45f, botCy - s * 0.95f)
-                iconPath.lineTo(cx + s * 0.95f, botCy - s * 0.45f)
-                iconPath.lineTo(cx - s * 0.15f, botCy + s * 0.65f)
+                iconPath.moveTo(cx - s * 0.85f, cy2 + s * 0.7f)
+                iconPath.lineTo(cx - s * 0.65f, cy2 + s * 0.05f)
+                iconPath.lineTo(cx + s * 0.45f, cy2 - s * 1.05f)
+                iconPath.lineTo(cx + s * 0.95f, cy2 - s * 0.55f)
+                iconPath.lineTo(cx - s * 0.15f, cy2 + s * 0.55f)
                 iconPath.close()
                 canvas.drawPath(iconPath, iconStrokePaint)
 
                 dotPaint.color = inkColor or (0xFF shl 24)
-                canvas.drawCircle(cx, botCy + 10.5f * dp, 2.5f * dp, dotPaint)
+                canvas.drawCircle(cx, cy2 + 10.5f * dp, 2.5f * dp, dotPaint)
             }
             ScrollDrawPillView.Mode.SCROLL -> {
-                val halfH = 7.2f * dp
-                val head = 3.1f * dp
-                canvas.drawLine(cx, botCy - halfH + 1f * dp, cx, botCy + halfH - 1f * dp, iconStrokePaint)
+                val halfH = 7.4f * dp
+                val head = 3.2f * dp
+                canvas.drawLine(cx, cy2 - halfH + 1f * dp, cx, cy2 + halfH - 1f * dp, iconStrokePaint)
                 iconPath.reset()
-                iconPath.moveTo(cx - head, botCy - halfH + head + 0.5f * dp)
-                iconPath.lineTo(cx, botCy - halfH)
-                iconPath.lineTo(cx + head, botCy - halfH + head + 0.5f * dp)
+                iconPath.moveTo(cx - head, cy2 - halfH + head + 0.5f * dp)
+                iconPath.lineTo(cx, cy2 - halfH)
+                iconPath.lineTo(cx + head, cy2 - halfH + head + 0.5f * dp)
                 canvas.drawPath(iconPath, iconStrokePaint)
                 iconPath.reset()
-                iconPath.moveTo(cx - head, botCy + halfH - head - 0.5f * dp)
-                iconPath.lineTo(cx, botCy + halfH)
-                iconPath.lineTo(cx + head, botCy + halfH - head - 0.5f * dp)
+                iconPath.moveTo(cx - head, cy2 + halfH - head - 0.5f * dp)
+                iconPath.lineTo(cx, cy2 + halfH)
+                iconPath.lineTo(cx + head, cy2 + halfH - head - 0.5f * dp)
                 canvas.drawPath(iconPath, iconStrokePaint)
             }
             ScrollDrawPillView.Mode.SPEN_SPLIT -> {
-                val s = 4.2f * dp
+                val s = 4.4f * dp
                 iconPath.reset()
-                iconPath.moveTo(cx - s * 0.8f, botCy + s * 0.6f)
-                iconPath.lineTo(cx + s * 0.7f, botCy - s * 0.9f)
+                iconPath.moveTo(cx - s * 0.8f, cy2 + s * 0.5f)
+                iconPath.lineTo(cx + s * 0.7f, cy2 - s * 1.0f)
                 canvas.drawPath(iconPath, iconStrokePaint)
-                dotPaint.color = col
-                canvas.drawCircle(cx - s * 0.85f, botCy + s * 0.65f, 1.8f * dp, dotPaint)
-                canvas.drawLine(cx - 3.6f * dp, botCy + 9.2f * dp, cx + 3.6f * dp, botCy + 9.2f * dp, iconStrokePaint)
+                dotPaint.color = modeCol
+                canvas.drawCircle(cx - s * 0.85f, cy2 + s * 0.55f, 1.9f * dp, dotPaint)
+                canvas.drawLine(cx - 4f * dp, cy2 + 9f * dp, cx + 4f * dp, cy2 + 9f * dp, iconStrokePaint)
             }
         }
+
+        // === SLOT 3: Visible 1-Tap ERASER ===
+        val cy3 = (y2 + y3) * 0.5f
+        val erCol = if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) ObsidianGlass.SEMANTIC_CORAL else ObsidianGlass.TEXT_SECONDARY
+        iconStrokePaint.color = erCol
+        val es = 5.4f * dp
+        iconPath.reset()
+        // Tilted rubber eraser block
+        iconPath.moveTo(cx - es * 0.9f, cy3 + es * 0.2f)
+        iconPath.lineTo(cx + es * 0.1f, cy3 - es * 0.85f)
+        iconPath.lineTo(cx + es * 0.95f, cy3 - es * 0.05f)
+        iconPath.lineTo(cx + es * 0.05f, cy3 + es * 0.85f)
+        iconPath.lineTo(cx - es * 0.55f, cy3 + es * 0.85f)
+        iconPath.close()
+        canvas.drawPath(iconPath, iconStrokePaint)
+        // Baseline under eraser
+        canvas.drawLine(cx - es * 0.85f, cy3 + es * 0.85f, cx + es * 0.9f, cy3 + es * 0.85f, iconStrokePaint)
+
+        // === SLOT 4: Visible 1-Tap UNDO ===
+        val cy4 = (y3 + h) * 0.5f
+        iconStrokePaint.color = if (canUndo) ObsidianGlass.TEXT_PRIMARY else 0x4D94A3B8
+        val ur = 4.6f * dp
+        iconPath.reset()
+        // Curved undo arrow pointing left
+        iconPath.moveTo(cx - ur * 0.9f, cy4 - ur * 0.25f)
+        iconPath.lineTo(cx + ur * 0.3f, cy4 - ur * 0.25f)
+        iconPath.quadTo(cx + ur * 1.05f, cy4 - ur * 0.25f, cx + ur * 1.05f, cy4 + ur * 0.45f)
+        iconPath.quadTo(cx + ur * 1.05f, cy4 + ur * 1.05f, cx + ur * 0.2f, cy4 + ur * 1.05f)
+        canvas.drawPath(iconPath, iconStrokePaint)
+        // Arrowhead
+        iconPath.reset()
+        iconPath.moveTo(cx - ur * 0.35f, cy4 - ur * 0.85f)
+        iconPath.lineTo(cx - ur * 1.0f, cy4 - ur * 0.25f)
+        iconPath.lineTo(cx - ur * 0.35f, cy4 + ur * 0.35f)
+        canvas.drawPath(iconPath, iconStrokePaint)
     }
 
     companion object {
-        const val WIDTH_DP = 22f
-        const val HEIGHT_DP = 84f
-        const val SPLIT_RATIO = 0.42f
+        const val WIDTH_DP = 28f
+        const val HEIGHT_DP = 160f
+        const val SLOT_1_END = 0.22f
+        const val SLOT_2_END = 0.50f
+        const val SLOT_3_END = 0.76f
     }
 }
 

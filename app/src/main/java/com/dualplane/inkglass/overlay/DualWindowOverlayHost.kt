@@ -455,6 +455,7 @@ class DualWindowOverlayHost(
         canvasView.onHistoryChanged = { canUndo, canRedo, _ ->
             undoChip.isToolEnabled = canUndo
             redoChip.isToolEnabled = canRedo
+            if (::edgePeekView.isInitialized) edgePeekView.canUndo = canUndo
         }
         canvasView.onTwoFingerScrollRequested = { x1, y1, x2, y2, dur ->
             onTwoFingerScrollRequest?.invoke(x1, y1, x2, y2, dur)
@@ -546,6 +547,7 @@ class DualWindowOverlayHost(
             edgePeekView.mode = modePill.mode
             edgePeekView.inkColor = canvasView.activeColor
             edgePeekView.eraserActive = canvasView.hardwareEraserHeld || canvasView.activeBrush == BrushType.ERASER
+            edgePeekView.canUndo = canvasView.canUndo()
         }
     }
 
@@ -617,7 +619,7 @@ class DualWindowOverlayHost(
             isDockedEdgePeek -> {
                 val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
                 val minY = (48 * dp).toInt()
-                val maxY = (boundsH - (110 * dp).toInt()).coerceAtLeast(minY)
+                val maxY = (boundsH - (176 * dp).toInt()).coerceAtLeast(minY)
                 toolbarParams.x = if (edgePeekView.snappedRight) (boundsW - peekW).coerceAtLeast(0) else 0
                 toolbarParams.y = toolbarParams.y.coerceIn(minY, maxY)
             }
@@ -667,7 +669,7 @@ class DualWindowOverlayHost(
             edgePeekView.visibility = View.VISIBLE
             val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
             val minY = (48 * dp).toInt()
-            val maxY = (b.height() - (110 * dp).toInt()).coerceAtLeast(minY)
+            val maxY = (b.height() - (176 * dp).toInt()).coerceAtLeast(minY)
             val hasSaved = InkSettings.hasSavedEdgePeek(context)
             val snapRight = if (hasSaved) {
                 InkSettings.isEdgePeekSnappedRight(context)
@@ -1070,11 +1072,7 @@ class DualWindowOverlayHost(
                     downTimeMs = ev.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
                     startX = toolbarParams.x; startY = toolbarParams.y
                     moved = false; longFired = false
-                    handle.pressedZone = if (handle.isPointInToggleZone(ev.y)) {
-                        EdgePeekHandleView.PressedZone.TOGGLE
-                    } else {
-                        EdgePeekHandleView.PressedZone.EXPAND
-                    }
+                    handle.pressedZone = handle.zoneForY(ev.y)
                     handler.postDelayed(lpRunnable, 360L)
                     true
                 }
@@ -1153,10 +1151,17 @@ class DualWindowOverlayHost(
                             }
                         } else {
                             handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            if (handle.isPointInToggleZone(downLocalY)) {
-                                toggleModeFromEdgePeek()
-                            } else {
-                                hideTopBarToEdge(false)
+                            when (handle.zoneForY(downLocalY)) {
+                                EdgePeekHandleView.PressedZone.EXPAND -> hideTopBarToEdge(false)
+                                EdgePeekHandleView.PressedZone.TOGGLE -> toggleModeFromEdgePeek()
+                                EdgePeekHandleView.PressedZone.ERASER -> toggleQuickEraserFromEdge()
+                                EdgePeekHandleView.PressedZone.UNDO -> {
+                                    if (canvasView.canUndo()) {
+                                        canvasView.undo()
+                                        showStatusBanner("Undo", "1-tap sidebar", durationMs = 900L)
+                                    }
+                                }
+                                EdgePeekHandleView.PressedZone.NONE -> hideTopBarToEdge(false)
                             }
                         }
                     }
