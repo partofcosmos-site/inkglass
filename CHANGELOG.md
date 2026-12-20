@@ -2,6 +2,13 @@
 
 All notable changes to **InkGlass** live here.
 
+## [12.0.0] - 2026-12-20
+### Added — Phone-First Zero-Toggle Gestures & Instant Eraser Overhaul
+- **Zero-Toggle 2-Finger Scroll Passthrough + Multi-Finger Undo/Redo (`InkCanvasView.kt`, `InkAccessibilityService.kt`, `accessibility_service_config.xml`):** Stay in Draw mode continuously — drag with **2 fingers** to natively scroll any underlying app (`dispatchGesture` + brief passthrough window, cancelling tiny `<260ms` accidental ink starts), **2-finger tap** for instant Undo, and **3-finger tap** for instant Redo.
+- **Scribble-to-Erase / Scratch-Out (`ScribbleEraserDetector.kt`, `InkCanvasView.kt`):** Pure-Kotlin zero-ML detector recognizes fast back-and-forth zig-zags (`>= 3` sharp reversals) over existing strokes and erases every intersected stroke in one coalesced undo step with haptic confirmation — zero tool switching required on finger-only phones.
+- **Hardware Volume-Down Barrel-Button Eraser (`InkAccessibilityService.kt`, `InkCanvasView.kt`):** While the overlay is visible, hold **Volume Down** (mid-stroke or `>= 155ms`) to instantly switch to Eraser with glowing ring and zero volume HUD; release to snap right back to Pen. Quick-tap still lowers volume; Vol Up + Vol Down chord still toggles overlay.
+- **1-Motion Directional Edge Flicks (Removed Split-Bezel Toggle Sheet) (`DualWindowOverlayHost.kt`):** Eliminated the clunky split-bezel bottom toggle zone. **Tap** the sleek edge handle to restore the dock; **Flick Inward** to toggle Instant Eraser ↔ Pen; **Flick Up** to Undo; **Flick Down** to toggle Draw ↔ Scroll; **Slow Drag** to reposition along bezel.
+
 ## [11.2.0] - 2026-12-20
 ### Added & Fixed
 - **Persistent Bezel Side & Thumb-Height Memory (`InkSettings.kt`, `DualWindowOverlayHost.kt`):** Remembers your chosen left/right bezel side and proportional vertical thumb height (`Y` fraction) across Hide/Show cycles and overlay restarts, with natural right-thumb default on centered docks.

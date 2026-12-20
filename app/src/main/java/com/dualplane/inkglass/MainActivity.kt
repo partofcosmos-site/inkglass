@@ -1,4 +1,4 @@
-package com.dualplane.inkglass
+﻿package com.dualplane.inkglass
 
 import android.app.Activity
 import android.content.Context
@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
         })
         nameLine.addView(TextView(this).apply {
-            text = "v11.2"
+            text = "v12.0"
             textSize = 10.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(ObsidianGlass.TEXT_MUTED)
@@ -127,14 +127,14 @@ class MainActivity : Activity() {
         })
         titleCol.addView(nameLine)
         titleCol.addView(TextView(this).apply {
-            text = "${Build.MODEL} · ${if (deviceHasStylus) "S Pen EMR" else "120Hz Touch"}"
+            text = "${Build.MODEL} Â· ${if (deviceHasStylus) "S Pen EMR" else "120Hz Touch"}"
             textSize = 12f
             setTextColor(ObsidianGlass.TEXT_MUTED)
         })
         heroRow.addView(titleCol)
 
         heroStatusDot = TextView(this).apply {
-            text = "● Ready"
+            text = "â— Ready"
             textSize = 11.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setPadding((10 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
@@ -152,14 +152,14 @@ class MainActivity : Activity() {
         }
 
         val fullScreenTile = makeBentoTile(
-            glyph = "✎",
+            glyph = "âœŽ",
             title = "Full-Screen",
             subtitle = "Write over any app",
             isPrimary = true,
             dp = dp
         ) { launchOverlay(glassPad = false) }
         val glassPadTile = makeBentoTile(
-            glyph = "▣",
+            glyph = "â–£",
             title = "Glass Pad",
             subtitle = "Floating scratchpad",
             isPrimary = false,
@@ -269,7 +269,7 @@ class MainActivity : Activity() {
         }
 
         val toggleAdvBtn = TextView(this).apply {
-            text = "Config ▾"
+            text = "Config â–¾"
             textSize = 11.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(ObsidianGlass.TEXT_SECONDARY)
@@ -279,7 +279,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val show = advancedDrawer.visibility != View.VISIBLE
                 advancedDrawer.visibility = if (show) View.VISIBLE else View.GONE
-                text = if (show) "Hide ▴" else "Config ▾"
+                text = if (show) "Hide â–´" else "Config â–¾"
             }
         }
         aiHeaderRow.addView(toggleAdvBtn)
@@ -330,8 +330,8 @@ class MainActivity : Activity() {
             text = listOf(
                 "Tap DRAW / SCROLL pill for instant app passthrough",
                 "Hold stroke end 0.4s to snap straight lines, arrows, or shapes",
-                "Hidden Edge Tab: tap bottom icon to toggle Draw/Scroll • tap top chevron or flick inward to expand"
-            ).joinToString("  ·  ")
+                "Hidden Edge Tab: tap bottom icon to toggle Draw/Scroll â€¢ tap top chevron or flick inward to expand"
+            ).joinToString("  Â·  ")
             textSize = 11.5f
             setLineSpacing(4f, 1.0f)
             setTextColor(0xFF64748B.toInt())
@@ -383,7 +383,7 @@ class MainActivity : Activity() {
         val a11yBound = bindState == InkAccessibilityService.BindState.BOUND
         val allGood = a11yBound && saw
 
-        heroStatusDot.text = if (allGood) "● Active" else if (saw || a11yBound) "● Ready" else "● Setup"
+        heroStatusDot.text = if (allGood) "â— Active" else if (saw || a11yBound) "â— Ready" else "â— Setup"
         val dotCol = if (allGood) ObsidianGlass.SEMANTIC_EMERALD else ObsidianGlass.SEMANTIC_AMBER
         heroStatusDot.setTextColor(dotCol)
         heroStatusDot.background = ObsidianGlass.surface(
@@ -395,17 +395,17 @@ class MainActivity : Activity() {
 
         statusBadge.text = when {
             allGood -> "S Pen split, trusted overlay & composite capture are live."
-            a11yBound -> "Accessibility active — trusted overlay & composite capture ready."
+            a11yBound -> "Accessibility active â€” trusted overlay & composite capture ready."
             bindState == InkAccessibilityService.BindState.ENABLED_NOT_BOUND ->
-                "Accessibility enabled — waiting for Android to bind."
-            saw -> "Overlay ready — enable Accessibility for S Pen split & composite shot."
+                "Accessibility enabled â€” waiting for Android to bind."
+            saw -> "Overlay ready â€” enable Accessibility for S Pen split & composite shot."
             else -> "Grant Overlay or Accessibility below to start writing."
         }
 
-        stylePill(overlayPill, if (saw) "● Overlay" else "Grant Overlay", saw)
+        stylePill(overlayPill, if (saw) "â— Overlay" else "Grant Overlay", saw)
         val a11yLabel = when (bindState) {
-            InkAccessibilityService.BindState.BOUND -> "● Accessibility"
-            InkAccessibilityService.BindState.ENABLED_NOT_BOUND -> "◐ Rebinding"
+            InkAccessibilityService.BindState.BOUND -> "â— Accessibility"
+            InkAccessibilityService.BindState.ENABLED_NOT_BOUND -> "â— Rebinding"
             InkAccessibilityService.BindState.DISABLED -> "Enable A11y"
         }
         stylePill(a11yPill, a11yLabel, a11yBound)

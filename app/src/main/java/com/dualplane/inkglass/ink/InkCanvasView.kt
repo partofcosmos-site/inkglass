@@ -1,4 +1,4 @@
-﻿package com.dualplane.inkglass.ink
+package com.dualplane.inkglass.ink
 
 import android.content.Context
 import android.graphics.BlendMode
@@ -71,6 +71,53 @@ class InkCanvasView(context: Context) : View(context) {
     var onStrokesMutated: (() -> Unit)? = null
     var onClipboardChanged: ((count: Int) -> Unit)? = null
     var onSelectionFeedback: ((title: String, subtitle: String) -> Unit)? = null
+    var onTwoFingerScrollRequested: ((x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) -> Unit)? = null
+    var scribbleToEraseEnabled: Boolean = true
+    var multiFingerGesturesEnabled: Boolean = true
+
+    // Phone hardware barrel-button eraser (hold Volume Down while overlay is visible)
+    var hardwareEraserHeld: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) {
+                if (activePointerId != MotionEvent.INVALID_POINTER_ID && activeBrushEffective != BrushType.ERASER) {
+                    activePoints.clear()
+                    activeSnapped = null
+                    predictedPoints = emptyList()
+                    handler.removeCallbacks(dwellRunnable)
+                    activeBrushEffective = BrushType.ERASER
+                    eraserCursorRadius = (baseStrokeWidth * 3.0f).coerceAtLeast(24f)
+                    eraserCursorVisible = true
+                }
+            } else {
+                if (activePointerId != MotionEvent.INVALID_POINTER_ID && activeBrushEffective == BrushType.ERASER && activeBrush != BrushType.ERASER) {
+                    if (pendingErasedStrokes.isNotEmpty()) {
+                        pushUndoInternal(UndoCommand.RemoveStrokes(pendingErasedStrokes.toList()), clearRedo = true)
+                        pendingErasedStrokes.clear()
+                        invalidateDryCache()
+                        notifyHistory()
+                    }
+                    eraserCursorVisible = false
+                    activeBrushEffective = activeBrush
+                }
+            }
+            invalidate()
+        }
+
+    val isActivelyTouching: Boolean
+        get() = activePointerId != MotionEvent.INVALID_POINTER_ID
+
+    // Zero-Toggle Multi-Finger Gesture state (2-finger scroll passthrough, 2-finger tap undo, 3-finger tap redo)
+    private var multiTouchActive = false
+    private var multiTouchMaxPointers = 0
+    private var multiTouchDownMs = 0L
+    private var multiTouchStartX = 0f
+    private var multiTouchStartY = 0f
+    private var multiTouchLastX = 0f
+    private var multiTouchLastY = 0f
+    private var multiTouchMoved = false
+    private var strokeDownTimeMs = 0L
 
     // Hardware RenderNode dry-ink cache (eliminates periodic 120Hz frame glitches during active writing)
     private val dryCacheNode = RenderNode("InkGlassDryCache")
@@ -774,9 +821,14 @@ class InkCanvasView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (localCoords) requestUnbufferedDispatch(event)
+                multiTouchActive = false
+                multiTouchMaxPointers = 1
+                multiTouchMoved = false
+                strokeDownTimeMs = event.eventTime
                 activePointerId = event.getPointerId(0)
                 activeBrushEffective = when {
                     toolType == MotionEvent.TOOL_TYPE_ERASER -> BrushType.ERASER
+                    hardwareEraserHeld -> BrushType.ERASER
                     isStylus && (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 -> BrushType.ERASER
                     else -> activeBrush
                 }
@@ -823,7 +875,62 @@ class InkCanvasView(context: Context) : View(context) {
                 return true
             }
 
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (multiFingerGesturesEnabled && !isStylus && event.pointerCount >= 2) {
+                    val elapsed = (event.eventTime - strokeDownTimeMs).coerceAtLeast(0L)
+                    if (multiTouchActive || elapsed <= 260L) {
+                        if (!multiTouchActive) {
+                            // Cancel tiny accidental ink start before 2nd finger landed
+                            handler.removeCallbacks(dwellRunnable)
+                            activePoints.clear()
+                            activeSnapped = null
+                            predictedPoints = emptyList()
+                            eraserCursorVisible = false
+                            if (pendingErasedStrokes.isNotEmpty()) {
+                                strokes.addAll(pendingErasedStrokes)
+                                pendingErasedStrokes.clear()
+                                invalidateDryCache()
+                            }
+                            multiTouchActive = true
+                            multiTouchDownMs = event.eventTime
+                            multiTouchMoved = false
+                            var sx = 0f; var sy = 0f
+                            for (i in 0 until event.pointerCount) {
+                                sx += event.getX(i) + offsetX
+                                sy += event.getY(i) + offsetY
+                            }
+                            multiTouchStartX = sx / event.pointerCount
+                            multiTouchStartY = sy / event.pointerCount
+                            multiTouchLastX = multiTouchStartX
+                            multiTouchLastY = multiTouchStartY
+                            invalidate()
+                        }
+                        multiTouchMaxPointers = max(multiTouchMaxPointers, event.pointerCount)
+                        return true
+                    }
+                }
+                return true
+            }
+
             MotionEvent.ACTION_MOVE -> {
+                if (multiTouchActive) {
+                    if (event.pointerCount >= 2) {
+                        var cx = 0f; var cy = 0f
+                        for (i in 0 until event.pointerCount) {
+                            cx += event.getX(i) + offsetX
+                            cy += event.getY(i) + offsetY
+                        }
+                        cx /= event.pointerCount
+                        cy /= event.pointerCount
+                        multiTouchLastX = cx
+                        multiTouchLastY = cy
+                        val dist = hypot((cx - multiTouchStartX).toDouble(), (cy - multiTouchStartY).toDouble()).toFloat()
+                        if (dist > 18f * resources.displayMetrics.density) {
+                            multiTouchMoved = true
+                        }
+                    }
+                    return true
+                }
                 val pIdx = event.findPointerIndex(activePointerId)
                 if (pIdx < 0) return false
 
@@ -892,6 +999,46 @@ class InkCanvasView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (multiTouchActive) {
+                    if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+                        return true
+                    }
+                    val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                    val dur = (event.eventTime - multiTouchDownMs).coerceIn(40L, 650L)
+                    val dx = multiTouchLastX - multiTouchStartX
+                    val dy = multiTouchLastY - multiTouchStartY
+                    val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                    val dpLocal = resources.displayMetrics.density
+                    val maxPtrs = multiTouchMaxPointers
+                    val wasMoved = multiTouchMoved
+                    multiTouchActive = false
+                    multiTouchMaxPointers = 0
+                    multiTouchMoved = false
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                    onStrokeStateChanged?.invoke(false)
+                    if (!cancelled) {
+                        if (wasMoved && dist >= 28f * dpLocal && maxPtrs == 2) {
+                            getLocationOnScreen(screenLoc)
+                            val sx1 = multiTouchStartX + screenLoc[0]
+                            val sy1 = multiTouchStartY + screenLoc[1]
+                            val sx2 = multiTouchLastX + screenLoc[0]
+                            val sy2 = multiTouchLastY + screenLoc[1]
+                            onTwoFingerScrollRequested?.invoke(sx1, sy1, sx2, sy2, dur.coerceIn(90L, 320L))
+                        } else if (!wasMoved && dur <= 320L) {
+                            if (maxPtrs == 2 && canUndo()) {
+                                undo()
+                                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSelectionFeedback?.invoke("Undo", "2-finger tap")
+                            } else if (maxPtrs >= 3 && canRedo()) {
+                                redo()
+                                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSelectionFeedback?.invoke("Redo", "3-finger tap")
+                            }
+                        }
+                    }
+                    invalidate()
+                    return true
+                }
                 if (event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
                     event.getPointerId(event.actionIndex) != activePointerId
                 ) {
@@ -944,7 +1091,34 @@ class InkCanvasView(context: Context) : View(context) {
                         else -> Unit
                     }
 
-                    val skipTinySpecial = (activeBrushEffective == BrushType.SPOTLIGHT || activeBrushEffective == BrushType.REDACT) && finalSnapped == null
+                    // Scribble-to-Erase (Scratch-Out): zig-zagging over existing strokes erases them instantly without switching tools!
+                    var consumedByScribble = false
+                    if (scribbleToEraseEnabled && finalSnapped == null &&
+                        (activeBrushEffective == BrushType.PEN || activeBrushEffective == BrushType.FOUNTAIN) &&
+                        strokes.isNotEmpty() &&
+                        ScribbleEraserDetector.isScratchOut(finalPts)
+                    ) {
+                        val hitRadius = (baseStrokeWidth * 2.6f).coerceAtLeast(22f)
+                        val rSq = hitRadius * hitRadius
+                        val hitStrokes = strokes.filter { existing ->
+                            if (existing.snapped is SnappedGeometry.SpotlightRect) return@filter false
+                            finalPts.any { sp -> hitTestStroke(existing, sp.x, sp.y, rSq, hitRadius) }
+                        }
+                        if (hitStrokes.isNotEmpty()) {
+                            val hitIds = hitStrokes.map { it.id }.toSet()
+                            strokes.removeAll { it.id in hitIds }
+                            pushUndoInternal(UndoCommand.RemoveStrokes(hitStrokes), clearRedo = true)
+                            invalidateDryCache()
+                            notifyHistory()
+                            performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            onSelectionFeedback?.invoke(
+                                "Erased ${hitStrokes.size} stroke${if (hitStrokes.size == 1) "" else "s"}",
+                                "Scribble-to-Erase"
+                            )
+                            consumedByScribble = true
+                        }
+                    }
+                    val skipTinySpecial = consumedByScribble || ((activeBrushEffective == BrushType.SPOTLIGHT || activeBrushEffective == BrushType.REDACT) && finalSnapped == null)
                     if (!skipTinySpecial) {
                         val width = effectiveWidthFor(activeBrushEffective)
                         val opacity = effectiveOpacityFor(activeBrushEffective)

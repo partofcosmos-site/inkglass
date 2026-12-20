@@ -51,7 +51,8 @@ class DualWindowOverlayHost(
     private val onCompositeScreenshotRequest: (() -> Unit)?,
     private val onPassthroughModeChanged: ((passthrough: Boolean, glassPad: Boolean) -> Unit)?,
     private val onCloseRequested: () -> Unit,
-    private val onAiCaptureRequest: ((onCaptured: (Bitmap) -> Unit) -> Unit)? = null
+    private val onAiCaptureRequest: ((onCaptured: (Bitmap) -> Unit) -> Unit)? = null,
+    private val onTwoFingerScrollRequest: ((x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) -> Unit)? = null
 ) {
     private val uiContext: Context = runCatching {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -455,6 +456,9 @@ class DualWindowOverlayHost(
             undoChip.isToolEnabled = canUndo
             redoChip.isToolEnabled = canRedo
         }
+        canvasView.onTwoFingerScrollRequested = { x1, y1, x2, y2, dur ->
+            onTwoFingerScrollRequest?.invoke(x1, y1, x2, y2, dur)
+        }
         canvasView.onClipboardChanged = { count ->
             if (::pasteChip.isInitialized) {
                 pasteChip.isToolEnabled = count > 0
@@ -544,6 +548,40 @@ class DualWindowOverlayHost(
         }
     }
 
+    private var brushBeforeQuickEraser: BrushType = BrushType.PEN
+
+    fun setHardwareEraserHeld(held: Boolean) {
+        canvasView.hardwareEraserHeld = held
+        if (held) {
+            if (isPassthrough && !stylusSplitCapable) setCanvasTouchable(true)
+            showStatusBanner("Eraser (Vol Down)", "Release Vol Down to return to pen", durationMs = 1200L)
+        }
+        if (::eraserChip.isInitialized) {
+            eraserChip.isToolActive = held || canvasView.activeBrush == BrushType.ERASER
+        }
+    }
+
+    fun setTemporaryPassthroughForGesture(passthrough: Boolean) {
+        if (!isAttached || !::canvasParams.isInitialized) return
+        if (passthrough) {
+            canvasParams.flags = canvasParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else if (!isPassthrough) {
+            canvasParams.flags = canvasParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        }
+        runCatching { wm.updateViewLayout(canvasContainer, canvasParams) }
+    }
+
+    fun toggleQuickEraserFromEdge() {
+        if (canvasView.activeBrush == BrushType.ERASER) {
+            selectBrush(brushBeforeQuickEraser)
+            showStatusBanner("Pen Active", "Edge flick inward to toggle Eraser", durationMs = 1100L)
+        } else {
+            brushBeforeQuickEraser = canvasView.activeBrush
+            selectBrush(BrushType.ERASER)
+            showStatusBanner("Eraser Active", "Edge flick inward to return to Pen", durationMs = 1100L)
+        }
+    }
+
     fun toggleModeFromEdgePeek() {
         val switchingToDraw = isPassthrough
         if (switchingToDraw && canvasView.inkHidden) {
@@ -553,9 +591,9 @@ class DualWindowOverlayHost(
         setCanvasTouchable(switchingToDraw)
         val title = if (isPassthrough) "Mode: ${modePill.mode.label}" else "Mode: DRAW"
         val sub = when {
-            !isPassthrough -> "Dock stays hidden • Tap bottom icon for Scroll"
+            !isPassthrough -> "2-finger drag scrolls • Edge flick inward = Eraser"
             stylusSplitCapable && !isGlassPad -> "S Pen draws • Finger scrolls"
-            else -> "Dock stays hidden • Tap bottom icon to Draw"
+            else -> "Flick edge down or tap handle to Draw"
         }
         showStatusBanner(title, sub, durationMs = 1500L)
     }
@@ -1061,14 +1099,40 @@ class DualWindowOverlayHost(
                             val maxFlickPx = (b.width() * 0.42f).coerceAtLeast(inwardFlickMinPx + 20f * dp)
                             val crossedMidpoint = ((toolbarParams.x + peekW / 2) >= b.width() / 2) != handle.snappedRight
 
-                            if (!crossedMidpoint &&
+                            val verticalFlickMinPx = 34f * dp
+                            val isQuickInwardFlick = !crossedMidpoint &&
                                 inwardDx >= inwardFlickMinPx &&
                                 inwardDx <= maxFlickPx &&
-                                abs(dx) > abs(dy) * 1.8f &&
+                                abs(dx) > abs(dy) * 1.6f &&
                                 elapsedMs <= 340L
-                            ) {
+                            val isQuickUpFlick = !crossedMidpoint &&
+                                dy <= -verticalFlickMinPx &&
+                                abs(dy) > abs(dx) * 1.6f &&
+                                elapsedMs <= 320L
+                            val isQuickDownFlick = !crossedMidpoint &&
+                                dy >= verticalFlickMinPx &&
+                                abs(dy) > abs(dx) * 1.6f &&
+                                elapsedMs <= 320L
+
+                            if (isQuickInwardFlick) {
+                                // Snap handle back to bezel and toggle Quick Eraser <-> Pen without opening dock!
+                                toolbarParams.x = startX; toolbarParams.y = startY
+                                if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
+                                handle.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                toggleQuickEraserFromEdge()
+                            } else if (isQuickUpFlick) {
+                                toolbarParams.x = startX; toolbarParams.y = startY
+                                if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
+                                if (canvasView.canUndo()) {
+                                    canvasView.undo()
+                                    handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    showStatusBanner("Undo", "Edge flick up", durationMs = 1000L)
+                                }
+                            } else if (isQuickDownFlick) {
+                                toolbarParams.x = startX; toolbarParams.y = startY
+                                if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
                                 handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                hideTopBarToEdge(false)
+                                toggleModeFromEdgePeek()
                             } else {
                                 val snapRight = (toolbarParams.x + peekW / 2) >= b.width() / 2
                                 handle.snappedRight = snapRight
@@ -1081,12 +1145,9 @@ class DualWindowOverlayHost(
                                 InkSettings.saveEdgePeekAnchor(context, snapRight, yFrac)
                             }
                         } else {
+                            // Single tap anywhere on the sleek edge handle cleanly restores the dock (zero split-toggle sheet!)
                             handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            if (handle.isPointInToggleZone(downLocalY)) {
-                                toggleModeFromEdgePeek()
-                            } else {
-                                hideTopBarToEdge(false)
-                            }
+                            hideTopBarToEdge(false)
                         }
                     }
                     true

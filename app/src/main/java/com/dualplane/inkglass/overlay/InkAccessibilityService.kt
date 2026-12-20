@@ -2,6 +2,8 @@ package com.dualplane.inkglass.overlay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -57,6 +59,8 @@ class InkAccessibilityService : AccessibilityService() {
     private var chordConsumed = false
     private var pendingReplayKey = 0
     private var pendingReplayRunnable: Runnable? = null
+    private var volDownEraserArmed = false
+    private var volDownArmRunnable: Runnable? = null
 
     // Optional 16x16dp invisible stylus hover-wake corner
     private var hoverCornerView: View? = null
@@ -166,8 +170,17 @@ class InkAccessibilityService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
+                if (code == KeyEvent.KEYCODE_VOLUME_DOWN && volDownEraserArmed) {
+                    return true
+                }
                 if (event.repeatCount > 0) {
-                    // Long-hold single volume button: cancel pending chord and let normal volume adjust
+                    // If overlay is visible and Volume Down is held, engage hardware barrel-button eraser!
+                    if (code == KeyEvent.KEYCODE_VOLUME_DOWN && isOverlayVisible && host != null) {
+                        cancelPendingReplay()
+                        engageVolDownEraser()
+                        return true
+                    }
+                    // Long-hold Volume Up or overlay hidden: normal volume adjust
                     cancelPendingReplay()
                     replayVolumeStep(code)
                     return true
@@ -177,13 +190,23 @@ class InkAccessibilityService : AccessibilityService() {
                 if (otherMs > 0L && kotlin.math.abs(now - otherMs) <= VOL_CHORD_WINDOW_MS) {
                     chordConsumed = true
                     cancelPendingReplay()
+                    disengageVolDownEraser()
                     volUpDownMs = 0L
                     volDownDownMs = 0L
                     mainHandler.post { toggleOverlay(glassPad = false) }
                     return true
                 }
-                // Wait briefly (145ms) for the second key; if not pressed, replay normal volume step cleanly
                 chordConsumed = false
+                // Phone-first Barrel Button Eraser: while overlay is visible, holding Vol Down switches to Eraser
+                if (code == KeyEvent.KEYCODE_VOLUME_DOWN && isOverlayVisible && host != null) {
+                    if (host?.canvasView?.isActivelyTouching == true) {
+                        engageVolDownEraser()
+                    } else {
+                        scheduleVolDownEraserArm()
+                    }
+                    return true
+                }
+                // Wait briefly (145ms) for the second key; if not pressed, replay normal volume step cleanly
                 scheduleReplay(code)
                 return true
             }
@@ -192,6 +215,18 @@ class InkAccessibilityService : AccessibilityService() {
                 if (chordConsumed) {
                     if (volUpDownMs == 0L && volDownDownMs == 0L) chordConsumed = false
                     return true
+                }
+                if (code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                    if (volDownEraserArmed) {
+                        disengageVolDownEraser()
+                        return true
+                    }
+                    if (volDownArmRunnable != null) {
+                        cancelVolDownEraserArm()
+                        // Quick tap -> normal volume down step
+                        replayVolumeStep(code)
+                        return true
+                    }
                 }
                 if (pendingReplayKey == code) {
                     cancelPendingReplay()
@@ -220,6 +255,63 @@ class InkAccessibilityService : AccessibilityService() {
         pendingReplayRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingReplayRunnable = null
         pendingReplayKey = 0
+    }
+
+    private fun scheduleVolDownEraserArm() {
+        cancelVolDownEraserArm()
+        val r = Runnable {
+            volDownArmRunnable = null
+            if (!chordConsumed && volDownDownMs > 0L && isOverlayVisible && host != null) {
+                engageVolDownEraser()
+            }
+        }
+        volDownArmRunnable = r
+        mainHandler.postDelayed(r, 155L)
+    }
+
+    private fun cancelVolDownEraserArm() {
+        volDownArmRunnable?.let { mainHandler.removeCallbacks(it) }
+        volDownArmRunnable = null
+    }
+
+    private fun engageVolDownEraser() {
+        cancelVolDownEraserArm()
+        if (volDownEraserArmed) return
+        volDownEraserArmed = true
+        mainHandler.post { host?.setHardwareEraserHeld(true) }
+    }
+
+    private fun disengageVolDownEraser() {
+        cancelVolDownEraserArm()
+        if (!volDownEraserArmed) return
+        volDownEraserArmed = false
+        mainHandler.post { host?.setHardwareEraserHeld(false) }
+    }
+
+    private fun performUnderlyingScroll(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
+        val h = host ?: return
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(70L, 350L))
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        h.setTemporaryPassthroughForGesture(true)
+        mainHandler.postDelayed({
+            val dispatched = runCatching {
+                dispatchGesture(gesture, object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        mainHandler.post { host?.setTemporaryPassthroughForGesture(false) }
+                    }
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        mainHandler.post { host?.setTemporaryPassthroughForGesture(false) }
+                    }
+                }, null)
+            }.getOrDefault(false)
+            if (!dispatched) {
+                h.setTemporaryPassthroughForGesture(false)
+            }
+        }, 16L)
     }
 
     private fun replayVolumeStep(keyCode: Int) {
@@ -276,7 +368,10 @@ class InkAccessibilityService : AccessibilityService() {
             onPassthroughModeChanged = { passthrough, inGlassPad ->
                 updateStylusInterception(enableStylusSplit = passthrough && !inGlassPad && stylusSplitCapable)
             },
-            onCloseRequested = { hideOverlay() }
+            onCloseRequested = { hideOverlay() },
+            onTwoFingerScrollRequest = { x1, y1, x2, y2, dur ->
+                performUnderlyingScroll(x1, y1, x2, y2, dur)
+            }
         ).also { h ->
             h.attach(glassPad)
             lastForegroundPkg?.let { h.onForegroundAppChanged(it) }
@@ -290,6 +385,7 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     fun hideOverlay() {
+        disengageVolDownEraser()
         updateStylusInterception(enableStylusSplit = false)
         stylusCapturedByToolbar = false
         host?.detach()

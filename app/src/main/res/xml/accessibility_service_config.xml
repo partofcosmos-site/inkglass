@@ -5,6 +5,7 @@
     android:accessibilityFlags="flagDefault|flagRequestFilterKeyEvents"
     android:canRequestFilterKeyEvents="true"
     android:canTakeScreenshot="true"
+    android:canPerformGestures="true"
     android:description="@string/a11y_description"
     android:notificationTimeout="100"
     android:settingsActivity="com.dualplane.inkglass.MainActivity"

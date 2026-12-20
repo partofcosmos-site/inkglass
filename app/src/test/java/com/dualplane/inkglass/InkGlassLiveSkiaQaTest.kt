@@ -434,39 +434,44 @@ class InkGlassLiveSkiaQaTest {
         )
         assertEquals(com.dualplane.inkglass.overlay.ScrollDrawPillView.Mode.SCROLL, host.edgePeekView.mode)
 
-        // Scenario 2: Tap BOTTOM zone of edge handle -> switches to DRAW WITHOUT expanding full dock!
+        // Scenario 2 (v12.0.0): Flick DOWN on edge handle -> switches SCROLL -> DRAW WITHOUT expanding full dock!
         val edge = host.edgePeekView
         val tapX = edge.width * 0.5f
-        val botY = edge.height * 0.72f
         val t0 = SystemClock.uptimeMillis()
-        val d1 = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, tapX, botY, 0)
-        val u1 = MotionEvent.obtain(t0, t0 + 40L, MotionEvent.ACTION_UP, tapX, botY, 0)
+        val d1 = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, tapX, 60f, 0)
+        val m1 = MotionEvent.obtain(t0, t0 + 40L, MotionEvent.ACTION_MOVE, tapX, 160f, 0)
+        val u1 = MotionEvent.obtain(t0, t0 + 80L, MotionEvent.ACTION_UP, tapX, 160f, 0)
         edge.dispatchTouchEvent(d1)
+        edge.dispatchTouchEvent(m1)
         edge.dispatchTouchEvent(u1)
-        d1.recycle(); u1.recycle()
+        d1.recycle(); m1.recycle(); u1.recycle()
 
-        assertFalse("Tapping bottom edge zone must switch SCROLL -> DRAW", host.isPassthrough)
-        assertTrue("Dock MUST stay hidden after bottom-zone mode toggle", host.isDockedEdgePeek)
+        assertFalse("Flicking down on edge handle must switch SCROLL -> DRAW", host.isPassthrough)
+        assertTrue("Dock MUST stay hidden after down-flick mode toggle", host.isDockedEdgePeek)
         assertEquals(View.VISIBLE, edge.visibility)
         assertEquals(com.dualplane.inkglass.overlay.ScrollDrawPillView.Mode.DRAW, edge.mode)
 
         // Render Native Skia frame of edge handle in DRAW & SCROLL states (left + right edges) to verify zero draw crash
         val bmp = Bitmap.createBitmap(edge.width.coerceAtLeast(44), edge.height.coerceAtLeast(168), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
+        val prevSnap = edge.snappedRight
         edge.snappedRight = true
         edge.draw(c)
         edge.snappedRight = false
         edge.draw(c)
+        edge.snappedRight = prevSnap
 
-        // Scenario 3: Tap BOTTOM zone again -> switches DRAW -> SCROLL while STILL staying hidden!
-        val t1 = SystemClock.uptimeMillis() + 100L
-        val d2 = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, tapX, botY, 0)
-        val u2 = MotionEvent.obtain(t1, t1 + 40L, MotionEvent.ACTION_UP, tapX, botY, 0)
+        // Scenario 3 (v12.0.0): Flick DOWN again -> switches DRAW -> SCROLL while STILL staying hidden!
+        val t1 = SystemClock.uptimeMillis() + 150L
+        val d2 = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, tapX, 60f, 0)
+        val m2 = MotionEvent.obtain(t1, t1 + 40L, MotionEvent.ACTION_MOVE, tapX, 160f, 0)
+        val u2 = MotionEvent.obtain(t1, t1 + 80L, MotionEvent.ACTION_UP, tapX, 160f, 0)
         edge.dispatchTouchEvent(d2)
+        edge.dispatchTouchEvent(m2)
         edge.dispatchTouchEvent(u2)
-        d2.recycle(); u2.recycle()
+        d2.recycle(); m2.recycle(); u2.recycle()
 
-        assertTrue("Second bottom-zone tap must switch DRAW -> SCROLL", host.isPassthrough)
+        assertTrue("Second down-flick must switch DRAW -> SCROLL", host.isPassthrough)
         assertTrue("Dock MUST stay hidden after switching back to SCROLL", host.isDockedEdgePeek)
         edge.draw(c)
         bmp.recycle()
@@ -566,7 +571,8 @@ class InkGlassLiveSkiaQaTest {
         assertTrue(host.isDockedEdgePeek)
         assertTrue("Re-hiding dock must restore saved RIGHT bezel", edge.snappedRight)
 
-        // 7. Quick short horizontal inward flick from RIGHT edge (leftward ~110px in 80ms) must expand full dock
+        // 7 (v12.0.0). Quick horizontal inward flick from RIGHT edge toggles Instant Eraser <-> Pen while keeping dock hidden!
+        host.canvasView.activeBrush = BrushType.PEN
         val t1 = SystemClock.uptimeMillis() + 600L
         val d2 = MotionEvent.obtain(t1, t1, MotionEvent.ACTION_DOWN, 710f, 80f, 0)
         val m2 = MotionEvent.obtain(t1, t1 + 40L, MotionEvent.ACTION_MOVE, 590f, 82f, 0)
@@ -575,7 +581,17 @@ class InkGlassLiveSkiaQaTest {
         edge.dispatchTouchEvent(m2)
         edge.dispatchTouchEvent(u2)
         d2.recycle(); m2.recycle(); u2.recycle()
-        assertFalse("Quick horizontal inward flick must restore full dock", host.isDockedEdgePeek)
+        assertTrue("Quick inward flick must keep dock hidden", host.isDockedEdgePeek)
+        assertEquals("Quick inward flick must switch Pen -> Eraser", BrushType.ERASER, host.canvasView.activeBrush)
+
+        // 8 (v12.0.0). Single tap anywhere on edge handle cleanly restores full dock
+        val tTap = SystemClock.uptimeMillis() + 800L
+        val dt = MotionEvent.obtain(tTap, tTap, MotionEvent.ACTION_DOWN, 710f, 80f, 0)
+        val ut = MotionEvent.obtain(tTap, tTap + 40L, MotionEvent.ACTION_UP, 710f, 80f, 0)
+        edge.dispatchTouchEvent(dt)
+        edge.dispatchTouchEvent(ut)
+        dt.recycle(); ut.recycle()
+        assertFalse("Single tap on edge handle must restore full dock", host.isDockedEdgePeek)
         assertEquals(View.GONE, edge.visibility)
 
         InkSettings.clearSavedEdgePeek(activity)

@@ -1,4 +1,4 @@
-﻿package com.dualplane.inkglass
+package com.dualplane.inkglass
 
 import com.dualplane.inkglass.export.InkExporter
 import com.dualplane.inkglass.ink.BrushType
@@ -181,5 +181,33 @@ class InkGlassEngineTest {
         assertTrue(svg.contains("spotMask"))
         assertTrue(svg.contains("#0B1120"))
         assertTrue(svg.contains(">1</text>"))
+    }
+
+    @Test
+    fun scribbleEraserDetectsScratchOutAndIgnoresNormalWriting() {
+        val baseNs = 1_000_000_000L
+        // Tight back-and-forth scratch-out zig-zag (5 reversals in 220ms)
+        val scratch = listOf(
+            StrokePoint(100f, 100f, 0.7f, baseNs),
+            StrokePoint(140f, 101f, 0.7f, baseNs + 20_000_000L),
+            StrokePoint(180f, 102f, 0.7f, baseNs + 40_000_000L),
+            StrokePoint(142f, 108f, 0.7f, baseNs + 60_000_000L),
+            StrokePoint(105f, 114f, 0.7f, baseNs + 80_000_000L),
+            StrokePoint(145f, 116f, 0.7f, baseNs + 100_000_000L),
+            StrokePoint(185f, 118f, 0.7f, baseNs + 120_000_000L),
+            StrokePoint(144f, 124f, 0.7f, baseNs + 140_000_000L),
+            StrokePoint(102f, 130f, 0.7f, baseNs + 160_000_000L),
+            StrokePoint(182f, 134f, 0.7f, baseNs + 200_000_000L)
+        )
+        assertTrue(com.dualplane.inkglass.ink.ScribbleEraserDetector.isScratchOut(scratch))
+
+        // Normal smooth underline should NOT trigger scratch-out
+        val normalLine = listOf(
+            StrokePoint(100f, 200f, 0.7f, baseNs),
+            StrokePoint(160f, 202f, 0.7f, baseNs + 60_000_000L),
+            StrokePoint(220f, 201f, 0.7f, baseNs + 120_000_000L),
+            StrokePoint(280f, 203f, 0.7f, baseNs + 180_000_000L)
+        )
+        assertTrue(!com.dualplane.inkglass.ink.ScribbleEraserDetector.isScratchOut(normalLine))
     }
 }
