@@ -22,49 +22,35 @@ import kotlin.math.roundToInt
 /**
  * Stateless HTTP/2 + SSE Circle-to-Solve AI client (Zero WebSockets, Zero SDK bloat).
  *
- * v11.0.0 Architecture:
- * - Tier 1 PRIMARY: User's live OmniRoute HTTPS Funnel gateway routing real Gemini 4 multimodal models:
- *   - FAST (⚡ G4 Hydro): openrouter/google/gemini-4-hydrogen -> master-vision -> openrouter/google/gemini-3.5-flash
- *   - NEON (✦ G4 Neon):   openrouter/google/gemini-4-neon -> openrouter/google/gemini-4-hydrogen -> master-vision
- *   - DEEP (🧠 G4 Carbon): openrouter/google/gemini-4-carbon -> openrouter/google/gemini-4-neon -> openrouter/google/gemini-4-hydrogen
- * - Tier 2 SECONDARY: Custom Cloudflare Worker relay (if configured).
- * - Tier 3 EMERGENCY FALLBACK: Direct Google AI Studio API only when OmniRoute gateway is unreachable.
+ * v12.4.0 Architecture:
+ * - Multi-hop live OmniRoute gateway cascade (eliminates Tailscale Funnel :8443 timeouts):
+ *   cached-working -> 127.0.0.1:20128 (ADB reverse) -> 192.168.0.7:20128 (LAN)
+ *   -> 100.83.134.51:20128 (Tailscale IP) -> Personal Funnel URL
+ * - Selectable 7-model AI Brain roster (G4 Neon default, G4 Hydro, G4 Carbon, Best Vision,
+ *   Best Code, Pro Reason, and Direct API for PC-off 5G use).
+ * - Emergency Direct Google AI Studio fallback when OmniRoute is unreachable.
  */
 object InkAiClient {
 
     enum class BrainTier(
         val label: String,
+        val subtitle: String,
         val accentColor: Int,
         val thinkingBudget: Int,
         val maxOutputTokens: Int,
         val gatewayModels: List<String>,
-        val fallbackModels: List<String>
+        val fallbackModels: List<String>,
+        val directOnly: Boolean = false
     ) {
-        FAST(
-            label = "\u26A1 G4 Hydro",
-            accentColor = 0xFF34D399.toInt(),
-            thinkingBudget = 0,
-            maxOutputTokens = 4096,
-            gatewayModels = listOf(
-                "openrouter/google/gemini-4-hydrogen",
-                "master-vision",
-                "openrouter/google/gemini-3.5-flash"
-            ),
-            fallbackModels = listOf(
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite",
-                "gemini-3-flash-preview"
-            )
-        ),
         NEON(
             label = "\u2726 G4 Neon",
+            subtitle = "Gemini 4 Neon (Default)",
             accentColor = 0xFF38BDF8.toInt(),
             thinkingBudget = 2048,
             maxOutputTokens = 6144,
             gatewayModels = listOf(
                 "openrouter/google/gemini-4-neon",
-                "openrouter/google/gemini-4-hydrogen",
-                "master-vision"
+                "openrouter/google/gemini-4-hydrogen"
             ),
             fallbackModels = listOf(
                 "gemini-3-flash-preview",
@@ -72,29 +58,118 @@ object InkAiClient {
                 "gemini-3.1-flash-lite"
             )
         ),
+        FAST(
+            label = "\u26A1 G4 Hydro",
+            subtitle = "Fastest (~2s TTFT)",
+            accentColor = 0xFF34D399.toInt(),
+            thinkingBudget = 0,
+            maxOutputTokens = 4096,
+            gatewayModels = listOf(
+                "openrouter/google/gemini-4-hydrogen",
+                "openrouter/google/gemini-4-neon"
+            ),
+            fallbackModels = listOf(
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-3-flash-preview"
+            )
+        ),
         DEEP(
             label = "\uD83E\uDDE0 G4 Carbon",
+            subtitle = "Deep Math & Physics",
             accentColor = 0xFFA78BFA.toInt(),
             thinkingBudget = 4096,
             maxOutputTokens = 8192,
             gatewayModels = listOf(
                 "openrouter/google/gemini-4-carbon",
-                "openrouter/google/gemini-4-neon",
-                "openrouter/google/gemini-4-hydrogen"
+                "openrouter/google/gemini-4-neon"
             ),
             fallbackModels = listOf(
                 "gemini-3-flash-preview",
                 "gemini-3.1-pro-preview",
                 "gemini-3.5-flash-lite"
             )
+        ),
+        VISION(
+            label = "\uD83D\uDC41 Vision",
+            subtitle = "OmniRoute Best Vision",
+            accentColor = 0xFFF59E0B.toInt(),
+            thinkingBudget = 1024,
+            maxOutputTokens = 6144,
+            gatewayModels = listOf(
+                "openrouter/google/gemini-4-neon",
+                "openrouter/google/gemini-4-carbon",
+                "openrouter/google/gemini-4-hydrogen"
+            ),
+            fallbackModels = listOf(
+                "gemini-3-flash-preview",
+                "gemini-3.5-flash-lite"
+            )
+        ),
+        CODING(
+            label = "\uD83D\uDCBB Coding",
+            subtitle = "OmniRoute Best Coding",
+            accentColor = 0xFF22D3EE.toInt(),
+            thinkingBudget = 2048,
+            maxOutputTokens = 6144,
+            gatewayModels = listOf(
+                "openrouter/google/gemini-4-carbon",
+                "openrouter/google/gemini-4-neon"
+            ),
+            fallbackModels = listOf(
+                "gemini-3-flash-preview",
+                "gemini-3.5-flash-lite"
+            )
+        ),
+        REASONING(
+            label = "\uD83C\uDFAF Reason",
+            subtitle = "OmniRoute Pro Reasoning",
+            accentColor = 0xFFF472B6.toInt(),
+            thinkingBudget = 4096,
+            maxOutputTokens = 8192,
+            gatewayModels = listOf(
+                "openrouter/google/gemini-4-carbon",
+                "openrouter/google/gemini-4-neon"
+            ),
+            fallbackModels = listOf(
+                "gemini-3.1-pro-preview",
+                "gemini-3-flash-preview"
+            )
+        ),
+        DIRECT(
+            label = "\uD83D\uDD11 Direct",
+            subtitle = "Direct Gemini API (5G/Offline PC)",
+            accentColor = 0xFFFBBF24.toInt(),
+            thinkingBudget = 1024,
+            maxOutputTokens = 6144,
+            gatewayModels = emptyList(),
+            fallbackModels = listOf(
+                "gemini-3-flash-preview",
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite"
+            ),
+            directOnly = true
         );
 
-        fun next(): BrainTier = when (this) {
-            FAST -> NEON
-            NEON -> DEEP
-            DEEP -> FAST
+        fun next(): BrainTier {
+            val all = entries
+            return all[(ordinal + 1) % all.size]
+        }
+
+        companion object {
+            fun fromName(name: String): BrainTier =
+                entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: NEON
         }
     }
+
+    private val LOCAL_OMNIROUTE_CANDIDATES = listOf(
+        "http://127.0.0.1:20128/v1/chat/completions",
+        "http://192.168.0.7:20128/v1/chat/completions",
+        "http://100.83.134.51:20128/v1/chat/completions"
+    )
+
+    @Volatile
+    private var lastWorkingGatewayUrl: String? = null
 
     private val executor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -105,11 +180,19 @@ object InkAiClient {
             .replace(Regex("(key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
             .replace(Regex("(Bearer\\s+)[A-Za-z0-9_\\-.]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
 
+    private fun resolveGatewayCandidates(configuredUrl: String): List<String> {
+        val out = LinkedHashSet<String>()
+        lastWorkingGatewayUrl?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        out.addAll(LOCAL_OMNIROUTE_CANDIDATES)
+        configuredUrl.trim().takeIf { it.isNotBlank() }?.let { out.add(it) }
+        return out.toList()
+    }
+
     private fun buildSystemPrompt(tier: BrainTier): String {
         val rigor = when (tier) {
-            BrainTier.DEEP, BrainTier.NEON ->
+            BrainTier.DEEP, BrainTier.NEON, BrainTier.REASONING ->
                 "Double-check every algebraic sign, unit, edge case, and calculation before outputting your final answer. "
-            BrainTier.FAST ->
+            BrainTier.FAST, BrainTier.VISION, BrainTier.CODING, BrainTier.DIRECT ->
                 "Be ultra-crisp, accurate, and direct. "
         }
         return "You are InkGlass AI, a sharp visual assistant overlaid on the user's Android screen. " +
@@ -162,7 +245,7 @@ object InkAiClient {
         context: Context,
         compositeBitmap: Bitmap,
         userPrompt: String,
-        tier: BrainTier = BrainTier.FAST,
+        tier: BrainTier = BrainTier.NEON,
         onDelta: (delta: String, fullRawText: String) -> Unit,
         onComplete: (fullRawText: String, modelUsed: String) -> Unit,
         onError: (message: String) -> Unit
@@ -179,9 +262,9 @@ object InkAiClient {
             }
         }
 
-        if (gatewayUrl.isBlank() && workerUrl.isBlank() && keyChain.isEmpty()) {
+        if (gatewayToken.isBlank() && workerUrl.isBlank() && keyChain.isEmpty()) {
             mainHandler.post {
-                onError("No AI gateway or key configured. Tap ✦ Gemini App or open InkGlass Setup.")
+                onError("No AI gateway or key configured. Tap ✦ AI Picker -> Gemini App or open InkGlass Setup.")
             }
             return handle
         }
@@ -202,42 +285,50 @@ object InkAiClient {
 
                 var lastErr = "AI request failed"
 
-                // TIER 1: Primary OmniRoute HTTPS Funnel (Gemini 4 Hydrogen / Neon / Carbon / master-vision)
-                if (gatewayUrl.isNotBlank() && gatewayToken.isNotBlank()) {
-                    for (model in tier.gatewayModels) {
+                // TIER 1: Multi-hop OmniRoute Gateway Cascade (ADB reverse -> LAN -> Tailscale IP -> Funnel)
+                if (!tier.directOnly && gatewayToken.isNotBlank() && tier.gatewayModels.isNotEmpty()) {
+                    val candidates = resolveGatewayCandidates(gatewayUrl)
+                    outer@ for (endpoint in candidates) {
                         if (handle.cancelled) return@execute
-                        val err = streamViaOpenAiGateway(
-                            gatewayUrl = gatewayUrl,
-                            bearerToken = gatewayToken,
-                            model = model,
-                            systemPrompt = systemPrompt,
-                            maxTokens = tier.maxOutputTokens,
-                            b64Jpeg = b64Jpeg,
-                            prompt = userPrompt,
-                            handle = handle,
-                            onDelta = onDelta,
-                            onComplete = onComplete
-                        )
-                        if (err == null || handle.cancelled) return@execute
-                        lastErr = "OmniRoute/$model: ${redactSecrets(err)}"
-                        // If gateway host itself is unreachable (DNS/connect refused), skip remaining gateway models immediately
-                        if (err.contains("Unable to resolve", ignoreCase = true) ||
-                            err.contains("ConnectException", ignoreCase = true) ||
-                            err.contains("Failed to connect", ignoreCase = true) ||
-                            err.startsWith("HTTP 401")
-                        ) {
-                            break
+                        for (model in tier.gatewayModels) {
+                            if (handle.cancelled) return@execute
+                            val err = streamViaOpenAiGateway(
+                                gatewayUrl = endpoint,
+                                bearerToken = gatewayToken,
+                                model = model,
+                                systemPrompt = systemPrompt,
+                                maxTokens = tier.maxOutputTokens,
+                                b64Jpeg = b64Jpeg,
+                                prompt = userPrompt,
+                                handle = handle,
+                                onDelta = onDelta,
+                                onComplete = { txt, mdl ->
+                                    lastWorkingGatewayUrl = endpoint
+                                    onComplete(txt, mdl)
+                                }
+                            )
+                            if (err == null || handle.cancelled) return@execute
+                            lastErr = "OmniRoute/$model: ${redactSecrets(err)}"
+                            // If this gateway host itself is unreachable/timed out, hop immediately to next candidate
+                            if (err.contains("Unable to resolve", ignoreCase = true) ||
+                                err.contains("ConnectException", ignoreCase = true) ||
+                                err.contains("Failed to connect", ignoreCase = true) ||
+                                err.contains("connect timed out", ignoreCase = true) ||
+                                err.startsWith("HTTP 401")
+                            ) {
+                                continue@outer
+                            }
                         }
                     }
                 }
 
                 // TIER 2: Custom Worker Relay (if configured)
-                if (workerUrl.isNotBlank() && !handle.cancelled) {
+                if (!tier.directOnly && workerUrl.isNotBlank() && !handle.cancelled) {
                     val ok = streamViaWorker(workerUrl, keyChain.firstOrNull().orEmpty(), systemPrompt, b64Jpeg, userPrompt, handle, onDelta, onComplete)
                     if (ok || handle.cancelled) return@execute
                 }
 
-                // TIER 3: Emergency Direct AI Studio Fallback (only if OmniRoute gateway is offline)
+                // TIER 3: Direct Google AI Studio API (Emergency fallback or explicit DIRECT tier)
                 if (keyChain.isNotEmpty() && !handle.cancelled) {
                     val startIdx = (keyCursor.getAndIncrement() and 0x7FFFFFFF) % keyChain.size
                     for (model in tier.fallbackModels) {
@@ -288,9 +379,12 @@ object InkAiClient {
     ): String? {
         var conn: HttpURLConnection? = null
         return try {
+            val isLocalHop = gatewayUrl.startsWith("http://127.0.0.1") ||
+                gatewayUrl.startsWith("http://192.168.") ||
+                gatewayUrl.startsWith("http://100.")
             conn = (URL(gatewayUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 7_000
+                connectTimeout = if (isLocalHop) 2_200 else 2_800
                 readTimeout = 28_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
@@ -345,7 +439,7 @@ object InkAiClient {
                         val data = trimmed.removePrefix("data:").trim()
                         if (data.isEmpty() || data == "[DONE]") continue
                         val reportedModel = extractModelName(data)
-                        if (reportedModel.isNotEmpty()) {
+                        if (reportedModel.isNotEmpty() && !reportedModel.equals("keepalive", ignoreCase = true)) {
                             actualModel = reportedModel.removePrefix("google/").removePrefix("openrouter/google/")
                         }
                         val chunk = extractTextChunk(data)
@@ -372,7 +466,13 @@ object InkAiClient {
                 if (finalSnap.isEmpty()) {
                     return "Empty response from $model"
                 }
-                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, "OmniRoute \u00B7 $actualModel") }
+                val hopTag = when {
+                    gatewayUrl.contains("127.0.0.1") -> "USB/ADB"
+                    gatewayUrl.contains("192.168.") -> "LAN"
+                    gatewayUrl.contains("100.") -> "TS"
+                    else -> "Funnel"
+                }
+                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, "$actualModel ($hopTag)") }
             }
             null
         } catch (t: Throwable) {
@@ -543,7 +643,7 @@ object InkAiClient {
                 if (finalSnap.isEmpty()) {
                     return "Empty response from $model"
                 }
-                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, "Fallback \u00B7 $model") }
+                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, "Direct \u00B7 $model") }
             }
             null
         } catch (t: Throwable) {

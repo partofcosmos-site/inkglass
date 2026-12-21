@@ -21,8 +21,8 @@ android {
         applicationId = "com.dualplane.inkglass"
         minSdk = 31
         targetSdk = 36
-        versionCode = 32
-        versionName = "12.5.0"
+        versionCode = 33
+        versionName = "12.6.0"
     }
 
     buildFeatures {
@@ -109,6 +109,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.input:input-motionprediction:1.0.1")
     implementation("androidx.graphics:graphics-core:1.0.4")
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
