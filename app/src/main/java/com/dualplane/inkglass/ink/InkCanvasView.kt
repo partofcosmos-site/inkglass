@@ -50,6 +50,63 @@ class InkCanvasView(context: Context) : View(context) {
     var holdToSnapEnabled: Boolean = true
     var autoStraightenHighlighter: Boolean = true
     var vanishingInkEnabled: Boolean = false
+    var autoCompactEnabled: Boolean = false
+    private val pendingCompactIds = LinkedHashSet<Long>()
+    private var compactAnimator: android.animation.ValueAnimator? = null
+    private val autoCompactRunnable = Runnable { runAutoCompactCluster() }
+
+    private fun cancelPendingAutoCompact() {
+        handler.removeCallbacks(autoCompactRunnable)
+    }
+
+    private fun scheduleAutoCompactIfEligible(stroke: InkStroke) {
+        if (!autoCompactEnabled) return
+        if (stroke.snapped != null || stroke.ephemeralFadeMs > 0L) return
+        if (stroke.brush != BrushType.PEN && stroke.brush != BrushType.FOUNTAIN) return
+        pendingCompactIds.add(stroke.id)
+        handler.removeCallbacks(autoCompactRunnable)
+        handler.postDelayed(autoCompactRunnable, 760L)
+    }
+
+    private fun runAutoCompactCluster() {
+        if (!autoCompactEnabled || pendingCompactIds.isEmpty()) return
+        if (activePointerId != MotionEvent.INVALID_POINTER_ID) return
+        val ids = pendingCompactIds.toSet()
+        pendingCompactIds.clear()
+        val cluster = strokes.filter { it.id in ids }
+        val plan = SmartCompactEngine.buildPlan(cluster, resources.displayMetrics.density) ?: return
+
+        compactAnimator?.cancel()
+        val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 240L
+            addUpdateListener { va ->
+                val frac = va.animatedValue as Float
+                val frame = SmartCompactEngine.interpolate(plan, frac).associateBy { it.id }
+                for (i in strokes.indices) {
+                    frame[strokes[i].id]?.let { strokes[i] = it }
+                }
+                invalidateDryCache()
+                invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    val finalMap = plan.after.associateBy { it.id }
+                    for (i in strokes.indices) {
+                        finalMap[strokes[i].id]?.let { strokes[i] = it }
+                    }
+                    pushUndoInternal(UndoCommand.ReplaceStrokes(plan.before, plan.after), clearRedo = true)
+                    invalidateDryCache()
+                    notifyHistory()
+                    onStrokesMutated?.invoke()
+                    invalidate()
+                    val pct = (plan.scale * 100f).toInt()
+                    onSelectionFeedback?.invoke("Auto-Fit $pct%", "Write Big -> Compact (Undo anytime)")
+                }
+            })
+        }
+        compactAnimator = anim
+        anim.start()
+    }
     var zoomTargetRect: RectF? = null
         set(value) {
             field = value
@@ -529,6 +586,7 @@ class InkCanvasView(context: Context) : View(context) {
         val y = event.y + offsetY
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancelPendingAutoCompact()
                 activePointerId = event.getPointerId(0)
                 lassoDownX = x; lassoDownY = y
                 dragDeltaX = 0f; dragDeltaY = 0f; resizeScale = 1f
@@ -1197,7 +1255,10 @@ class InkCanvasView(context: Context) : View(context) {
                             cachedRibbonPath = cachedRibbon
                         )
                         strokes.add(stroke)
-                        if (!ephemeral) pushUndoInternal(UndoCommand.AddStroke(stroke), clearRedo = true)
+                        if (!ephemeral) {
+                            pushUndoInternal(UndoCommand.AddStroke(stroke), clearRedo = true)
+                            scheduleAutoCompactIfEligible(stroke)
+                        }
                         else ensureAnimRunning()
                         invalidateDryCache()
                         notifyHistory()

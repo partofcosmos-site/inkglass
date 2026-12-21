@@ -20,6 +20,8 @@ object InkSettings {
     private const val KEY_EDGE_Y_FRAC = "edge_peek_y_frac"
     private const val KEY_BEAM_RELAY_URL = "beam_relay_url"
     private const val KEY_BEAM_AUTO_RECEIVE = "beam_auto_receive"
+    private const val KEY_SELECTED_BRAIN_TIER = "selected_brain_tier"
+    private const val KEY_AUTO_COMPACT = "auto_compact_enabled"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -78,6 +80,24 @@ object InkSettings {
 
     fun setBeamAutoReceiveEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_BEAM_AUTO_RECEIVE, enabled).apply()
+    }
+
+    fun getSelectedBrainTier(context: Context): String =
+        prefs(context).getString(KEY_SELECTED_BRAIN_TIER, "NEON")?.trim().orEmpty().ifEmpty { "NEON" }
+
+    fun setSelectedBrainTier(context: Context, tierName: String) {
+        prefs(context).edit().putString(KEY_SELECTED_BRAIN_TIER, tierName.trim()).apply()
+    }
+
+    fun isAutoCompactEnabled(context: Context): Boolean {
+        val p = prefs(context)
+        if (p.contains(KEY_AUTO_COMPACT)) return p.getBoolean(KEY_AUTO_COMPACT, false)
+        // Default ON for non-S-Pen phone screens (<600dp), OFF for tablets
+        return context.resources.configuration.smallestScreenWidthDp < 600
+    }
+
+    fun setAutoCompactEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_COMPACT, enabled).apply()
     }
 
     fun hasSavedEdgePeek(context: Context): Boolean =

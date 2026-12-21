@@ -1409,6 +1409,26 @@ class DualWindowOverlayHost(
         zoomPillBtn = makeMiniPillBtn("Zoom", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             toggleZoomBox()
         }
+        canvasView.autoCompactEnabled = InkSettings.isAutoCompactEnabled(uiContext)
+        lateinit var fitPillBtn: TextView
+        fun refreshFitPillStyle() {
+            val on = canvasView.autoCompactEnabled
+            fitPillBtn.setTextColor(if (on) 0xFF6EE7B7.toInt() else restTint)
+            fitPillBtn.background = ObsidianGlass.surface(
+                dp,
+                fill = if (on) 0x2610B981.toInt() else ObsidianGlass.BG_SURFACE,
+                border = if (on) 0x8034D399.toInt() else ObsidianGlass.BORDER_SUBTLE,
+                radiusDp = 14f
+            )
+        }
+        fitPillBtn = makeMiniPillBtn("Fit", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
+            val next = !canvasView.autoCompactEnabled
+            canvasView.autoCompactEnabled = next
+            InkSettings.setAutoCompactEnabled(uiContext, next)
+            refreshFitPillStyle()
+            android.widget.Toast.makeText(uiContext, if (next) "Auto-Fit ON: write big, compacts after pause" else "Auto-Fit OFF", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        refreshFitPillStyle()
         aiPillBtn = makeMiniPillBtn("\u2726 AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt(), compact = compactDock) {
             launchCircleToSolveAi()
         }.apply {
@@ -1427,9 +1447,14 @@ class DualWindowOverlayHost(
                 true
             }
         }
+        val popUpPillBtn = makeMiniPillBtn("⧉ Pop", 0xFFFDE68A.toInt(), 0x24F59E0B.toInt(), 0x66F59E0B.toInt(), compact = compactDock) {
+            PopUpLauncherOverlay.show(uiContext)
+        }
         row2.addView(zoomPillBtn)
+        row2.addView(fitPillBtn)
         row2.addView(aiPillBtn)
         row2.addView(beamPillBtn)
+        row2.addView(popUpPillBtn)
 
         // Flexible spacer
         row2.addView(View(uiContext).apply {
