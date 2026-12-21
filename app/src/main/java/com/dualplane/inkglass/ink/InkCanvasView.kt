@@ -2,6 +2,7 @@ package com.dualplane.inkglass.ink
 
 import android.content.Context
 import android.graphics.BlendMode
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -59,6 +60,58 @@ class InkCanvasView(context: Context) : View(context) {
         color = 0xCC38BDF8.toInt()
         strokeWidth = 3.2f
         pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
+    }
+
+    // InkBeam v12.3.0 cross-device photo/screenshot backdrop layer (rendered beneath ink & included in AI/Export)
+    @Volatile
+    var backdropBitmap: Bitmap? = null
+        private set
+    @Volatile
+    var backdropLabel: String? = null
+        private set
+    private val backdropMattePaint = Paint().apply {
+        color = 0xEC0B0D12.toInt()
+        style = Paint.Style.FILL
+    }
+    private val backdropFramePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x4D94A3B8.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
+    private val backdropBmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val backdropDstRect = RectF()
+
+    fun setBackdropPhoto(bmp: Bitmap?, label: String? = null) {
+        val prev = backdropBitmap
+        backdropBitmap = bmp
+        backdropLabel = label
+        if (prev != null && prev !== bmp && !prev.isRecycled) {
+            prev.recycle()
+        }
+        invalidate()
+    }
+
+    fun clearBackdropPhoto() {
+        setBackdropPhoto(null, null)
+    }
+
+    fun hasBackdropPhoto(): Boolean = backdropBitmap?.let { !it.isRecycled } == true
+
+    private fun drawBackdropInternal(canvas: Canvas, w: Float, h: Float, outRect: RectF) {
+        val bmp = backdropBitmap ?: return
+        if (bmp.isRecycled || w <= 0f || h <= 0f || bmp.width <= 0 || bmp.height <= 0) return
+        canvas.drawRect(0f, 0f, w, h, backdropMattePaint)
+        val pad = minOf(w, h) * 0.03f
+        val availW = (w - pad * 2f).coerceAtLeast(1f)
+        val availH = (h - pad * 2f).coerceAtLeast(1f)
+        val scale = minOf(availW / bmp.width.toFloat(), availH / bmp.height.toFloat())
+        val dw = bmp.width * scale
+        val dh = bmp.height * scale
+        val left = (w - dw) * 0.5f
+        val top = (h - dh) * 0.5f
+        outRect.set(left, top, left + dw, top + dh)
+        canvas.drawBitmap(bmp, null, outRect, backdropBmpPaint)
+        canvas.drawRect(outRect, backdropFramePaint)
     }
 
     var inkHidden: Boolean = false
@@ -1311,6 +1364,9 @@ class InkCanvasView(context: Context) : View(context) {
         if (inkHidden) return
         val nowMs = SystemClock.uptimeMillis()
 
+        // -1. InkBeam photo/screenshot backdrop layer (rendered beneath all strokes)
+        drawBackdropInternal(canvas, width.toFloat(), height.toFloat(), backdropDstRect)
+
         // 0. Cinema Spotlight Dimmer pass (dims everything OUTSIDE all active spotlight rects)
         val liveSpotlight = activeSnapped as? SnappedGeometry.SpotlightRect
         renderSpotlights(canvas, strokes, liveSpotlight, width.toFloat(), height.toFloat(), scratchRect)
@@ -1414,6 +1470,7 @@ class InkCanvasView(context: Context) : View(context) {
     /** Thread-safe export renderer ? uses local paints/paths for background threads. */
     fun renderStrokesToCanvas(targetCanvas: Canvas, snapshot: List<InkStroke>) {
         val localRect = RectF()
+        drawBackdropInternal(targetCanvas, targetCanvas.width.toFloat(), targetCanvas.height.toFloat(), localRect)
         renderSpotlights(targetCanvas, snapshot, null, targetCanvas.width.toFloat(), targetCanvas.height.toFloat(), localRect)
         val localFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val localStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {

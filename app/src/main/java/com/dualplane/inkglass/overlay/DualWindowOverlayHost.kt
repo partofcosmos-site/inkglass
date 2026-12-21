@@ -26,12 +26,14 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.dualplane.inkglass.beam.InkBeamClient
 import com.dualplane.inkglass.export.ExportResult
 import com.dualplane.inkglass.export.InkExporter
 import com.dualplane.inkglass.ink.BrushType
 import com.dualplane.inkglass.ink.InkCanvasView
 import com.dualplane.inkglass.ink.InkSheetStore
 import com.dualplane.inkglass.ink.InkStroke
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -131,6 +133,19 @@ class DualWindowOverlayHost(
     @Volatile private var aiCaptureInFlight = false
     private lateinit var zoomPillBtn: TextView
     private lateinit var aiPillBtn: TextView
+    private lateinit var beamPillBtn: TextView
+    private val beamIo = Executors.newSingleThreadExecutor()
+    @Volatile private var lastLoadedBeamId: String = ""
+    @Volatile private var beamBusy: Boolean = false
+    private val beamPollRunnable = object : Runnable {
+        override fun run() {
+            if (!isAttached) return
+            if (InkSettings.isBeamAutoReceiveEnabled(uiContext) && !beamBusy) {
+                pollBeamMetaAsync()
+            }
+            handler.postDelayed(this, 3500L)
+        }
+    }
     private var lastCutoutBg: Bitmap? = null
     private val dismissHudRunnable = Runnable { hideCaptureHud() }
 
@@ -481,11 +496,14 @@ class DualWindowOverlayHost(
         syncPageBar()
         updateGlassBackground()
         onPassthroughModeChanged?.invoke(isPassthrough, isGlassPad)
+        handler.removeCallbacks(beamPollRunnable)
+        handler.postDelayed(beamPollRunnable, 1200L)
     }
 
     fun detach() {
         if (!isAttached) return
         aiCaptureInFlight = false
+        handler.removeCallbacks(beamPollRunnable)
         saveCurrentPageToMemory()
         InkSheetStore.saveSheetsAsync(uiContext, sheets, scopePageCounts)
         hideCaptureHud()
@@ -1400,8 +1418,18 @@ class DualWindowOverlayHost(
                 true
             }
         }
+        beamPillBtn = makeMiniPillBtn("⚡ Beam", 0xFFBAE6FD.toInt(), 0x2438BDF8.toInt(), 0x6638BDF8.toInt(), compact = compactDock) {
+            onBeamPillTap()
+        }.apply {
+            setOnLongClickListener {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                beamCurrentScreenOut()
+                true
+            }
+        }
         row2.addView(zoomPillBtn)
         row2.addView(aiPillBtn)
+        row2.addView(beamPillBtn)
 
         // Flexible spacer
         row2.addView(View(uiContext).apply {
@@ -2295,6 +2323,129 @@ class DualWindowOverlayHost(
             v.dispose()
             runCatching { wm.removeViewImmediate(v) }
         }
+    }
+
+
+    private fun pollBeamMetaAsync() {
+        beamIo.execute {
+            val meta = InkBeamClient.fetchMeta(uiContext) ?: return@execute
+            if (meta.id.isBlank() || meta.id == lastLoadedBeamId) return@execute
+            // Auto-receive only photos beamed from a DIFFERENT device so we don't loop back our own pushes
+            if (meta.device.equals(InkBeamClient.deviceLabel(), ignoreCase = true)) {
+                lastLoadedBeamId = meta.id
+                return@execute
+            }
+            val fetched = InkBeamClient.fetchLatestBitmap(uiContext) ?: return@execute
+            lastLoadedBeamId = fetched.first.id
+            handler.post {
+                if (!isAttached) {
+                    fetched.second.recycle()
+                    return@post
+                }
+                canvasView.setBackdropPhoto(fetched.second, fetched.first.device)
+                if (canvasView.inkHidden) setInkHidden(false)
+                updateBeamPillAppearance(hasPhoto = true)
+                showStatusBanner("⚡ Photo received", "From ${fetched.first.device} • Tap Beam to clear")
+            }
+        }
+    }
+
+    private fun onBeamPillTap() {
+        if (beamBusy) return
+        if (canvasView.hasBackdropPhoto()) {
+            // Check if a newer photo is waiting; otherwise toggle backdrop off cleanly
+            beamBusy = true
+            beamIo.execute {
+                val meta = InkBeamClient.fetchMeta(uiContext)
+                if (meta != null && meta.id.isNotBlank() && meta.id != lastLoadedBeamId) {
+                    val fetched = InkBeamClient.fetchLatestBitmap(uiContext)
+                    beamBusy = false
+                    if (fetched != null) {
+                        lastLoadedBeamId = fetched.first.id
+                        handler.post {
+                            canvasView.setBackdropPhoto(fetched.second, fetched.first.device)
+                            updateBeamPillAppearance(hasPhoto = true)
+                            showStatusBanner("⚡ Loaded new photo", "From ${fetched.first.device}")
+                        }
+                        return@execute
+                    }
+                }
+                beamBusy = false
+                handler.post {
+                    canvasView.clearBackdropPhoto()
+                    updateBeamPillAppearance(hasPhoto = false)
+                    showStatusBanner("Photo cleared", "Long-press ⚡ Beam to send screen")
+                }
+            }
+            return
+        }
+        beamBusy = true
+        showStatusBanner("⚡ Checking InkBeam...", "Fetching latest photo")
+        beamIo.execute {
+            val fetched = InkBeamClient.fetchLatestBitmap(uiContext)
+            beamBusy = false
+            handler.post {
+                if (!isAttached) {
+                    fetched?.second?.recycle()
+                    return@post
+                }
+                if (fetched != null) {
+                    lastLoadedBeamId = fetched.first.id
+                    canvasView.setBackdropPhoto(fetched.second, fetched.first.device)
+                    if (canvasView.inkHidden) setInkHidden(false)
+                    updateBeamPillAppearance(hasPhoto = true)
+                    showStatusBanner("⚡ Photo loaded", "From ${fetched.first.device} • Tap again to clear")
+                } else {
+                    showStatusBanner("No beamed photo yet", "Share any screenshot → Beam to InkGlass")
+                }
+            }
+        }
+    }
+
+    private fun beamCurrentScreenOut() {
+        if (beamBusy) return
+        beamBusy = true
+        showStatusBanner("⚡ Beaming screen...", "Sending to peer InkGlass")
+        val pushBmp: (Bitmap) -> Unit = { bmp ->
+            beamIo.execute {
+                val bytes = InkBeamClient.compressBitmapToJpeg(bmp, maxDim = 1920, quality = 85)
+                val meta = InkBeamClient.pushBytes(uiContext, bytes)
+                if (meta != null) lastLoadedBeamId = meta.id
+                beamBusy = false
+                handler.post {
+                    val kb = (bytes.size + 512) / 1024
+                    if (meta != null) {
+                        showStatusBanner("⚡ Beamed (${kb} KB)", "Ready on your other InkGlass device")
+                    } else {
+                        showStatusBanner("InkBeam offline", "Check PC/LAN or Tailscale relay")
+                    }
+                }
+            }
+        }
+        val captureFn = onAiCaptureRequest
+        if (captureFn != null) {
+            toolbarView.visibility = View.INVISIBLE
+            handler.postDelayed({
+                captureFn.invoke { captured ->
+                    handler.post { toolbarView.visibility = View.VISIBLE }
+                    val composed = captured.copy(Bitmap.Config.ARGB_8888, true)
+                    val c = Canvas(composed)
+                    canvasView.renderStrokesToCanvas(c, canvasView.getStrokesSnapshot())
+                    pushBmp(composed)
+                }
+            }, 60L)
+        } else {
+            val w = canvasView.width.coerceAtLeast(1)
+            val h = canvasView.height.coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            canvasView.renderStrokesToCanvas(Canvas(bmp), canvasView.getStrokesSnapshot())
+            pushBmp(bmp)
+        }
+    }
+
+    private fun updateBeamPillAppearance(hasPhoto: Boolean) {
+        if (!::beamPillBtn.isInitialized) return
+        beamPillBtn.text = if (hasPhoto) "⚡ Clear" else "⚡ Beam"
     }
 
 }

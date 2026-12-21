@@ -15,7 +15,8 @@
         android:roundIcon="@drawable/ic_inkglass"
         android:supportsRtl="true"
         android:theme="@style/Theme.InkGlass"
-        android:hardwareAccelerated="true">
+        android:hardwareAccelerated="true"
+        android:networkSecurityConfig="@xml/network_security_config">
 
         <activity
             android:name=".MainActivity"
@@ -25,6 +26,23 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Zero-flicker Share target: 1-tap "Beam to InkGlass" from any screenshot, editor, or gallery -->
+        <activity
+            android:name=".beam.InkGlassBeamActivity"
+            android:exported="true"
+            android:label="Beam to InkGlass"
+            android:icon="@drawable/ic_inkglass"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
 

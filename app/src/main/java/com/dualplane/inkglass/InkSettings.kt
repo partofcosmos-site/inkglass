@@ -4,7 +4,7 @@ import android.content.Context
 import com.dualplane.inkglass.ai.PersonalKeyVault
 
 /**
- * Lightweight SharedPreferences store for InkGlass triggers & AI configuration.
+ * Lightweight SharedPreferences store for InkGlass triggers, AI & InkBeam configuration.
  * All credentials remain strictly local on-device.
  */
 object InkSettings {
@@ -18,6 +18,8 @@ object InkSettings {
     private const val KEY_AI_TTS_AUTO = "ai_tts_auto"
     private const val KEY_EDGE_SNAPPED_RIGHT = "edge_peek_snapped_right"
     private const val KEY_EDGE_Y_FRAC = "edge_peek_y_frac"
+    private const val KEY_BEAM_RELAY_URL = "beam_relay_url"
+    private const val KEY_BEAM_AUTO_RECEIVE = "beam_auto_receive"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -62,6 +64,20 @@ object InkSettings {
 
     fun setAiTtsAutoEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AI_TTS_AUTO, enabled).apply()
+    }
+
+    fun getBeamRelayUrl(context: Context): String =
+        prefs(context).getString(KEY_BEAM_RELAY_URL, "")?.trim().orEmpty()
+
+    fun setBeamRelayUrl(context: Context, url: String) {
+        prefs(context).edit().putString(KEY_BEAM_RELAY_URL, url.trim()).apply()
+    }
+
+    fun isBeamAutoReceiveEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BEAM_AUTO_RECEIVE, true)
+
+    fun setBeamAutoReceiveEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BEAM_AUTO_RECEIVE, enabled).apply()
     }
 
     fun hasSavedEdgePeek(context: Context): Boolean =
