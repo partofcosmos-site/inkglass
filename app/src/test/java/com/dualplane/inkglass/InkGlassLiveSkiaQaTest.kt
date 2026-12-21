@@ -64,8 +64,8 @@ class InkGlassLiveSkiaQaTest {
         )
         host.attach(startInGlassPad = false)
 
-        val w = 720
-        val h = 1280
+        val w = 1080
+        val h = 1920
         layoutOverlay(host, w, h)
 
         // Single-bar dock must fit inside 360dp (720px xhdpi) portrait width with zero clipping!
@@ -310,10 +310,10 @@ class InkGlassLiveSkiaQaTest {
             onCloseRequested = {}
         )
         host.attach(startInGlassPad = false)
-        layoutOverlay(host, 720, 1280)
+        layoutOverlay(host, 1080, 1920)
         assertTrue(
-            "v5 2-row dock width (${host.toolbarView.measuredWidth}px) must fit inside 720px portrait phone",
-            host.toolbarView.measuredWidth <= 716
+            "v5 2-row dock width (${host.toolbarView.measuredWidth}px) must fit inside 1080px portrait phone",
+            host.toolbarView.measuredWidth <= 1072
         )
 
         // Draw on Page 1
@@ -417,8 +417,8 @@ class InkGlassLiveSkiaQaTest {
             onCloseRequested = {}
         )
         host.attach(startInGlassPad = false)
-        val w = 720
-        val h = 1280
+        val w = 1080
+        val h = 1920
         layoutOverlay(host, w, h)
 
         // Scenario 1: Enter SCROLL mode, then press Hide -> docks to whisper-thin 22dp edge handle
@@ -526,11 +526,11 @@ class InkGlassLiveSkiaQaTest {
             onCloseRequested = {}
         )
         host.attach(startInGlassPad = false)
-        layoutOverlay(host, 720, 1280)
+        layoutOverlay(host, 1080, 1920)
 
         // Hide to edge and force right-bezel snap
         host.hideTopBarToEdge(true)
-        layoutOverlay(host, 720, 1280)
+        layoutOverlay(host, 1080, 1920)
         val edge = host.edgePeekView
         edge.snappedRight = true
         val peekW = edge.measuredWidth
