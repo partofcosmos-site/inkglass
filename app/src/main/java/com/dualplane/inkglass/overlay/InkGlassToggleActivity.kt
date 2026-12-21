@@ -20,9 +20,10 @@ class InkGlassToggleActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val glassPad = intent?.getBooleanExtra(InkOverlayService.EXTRA_GLASS_PAD, false) ?: false
+        val targetDisplayId = intent?.getIntExtra(InkOverlayService.EXTRA_DISPLAY_ID, -1) ?: -1
 
         when {
-            InkAccessibilityService.isRunning && InkAccessibilityService.instance != null -> {
+            targetDisplayId < 0 && InkAccessibilityService.isRunning && InkAccessibilityService.instance != null -> {
                 InkAccessibilityService.instance?.toggleOverlay(glassPad = glassPad)
             }
             Settings.canDrawOverlays(this) -> {
@@ -33,6 +34,7 @@ class InkGlassToggleActivity : Activity() {
                         InkOverlayService.ACTION_START
                     }
                     putExtra(InkOverlayService.EXTRA_GLASS_PAD, glassPad)
+                    if (targetDisplayId >= 0) putExtra(InkOverlayService.EXTRA_DISPLAY_ID, targetDisplayId)
                 }
                 if (InkOverlayService.isActive) {
                     startService(svcIntent)
