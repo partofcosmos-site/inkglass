@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.Context
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.os.IBinder
 import android.view.WindowManager
 import androidx.core.app.ServiceCompat
@@ -31,11 +33,22 @@ class InkOverlayService : Service() {
             }
             ACTION_START, null -> {
                 val glassPad = intent?.getBooleanExtra(EXTRA_GLASS_PAD, false) ?: false
+                val targetDisplayId = intent?.getIntExtra(EXTRA_DISPLAY_ID, -1) ?: -1
+                val overlayCtx: Context = if (targetDisplayId >= 0) {
+                    val dm = getSystemService(DisplayManager::class.java)
+                    val disp = dm?.getDisplay(targetDisplayId)
+                    if (disp != null) {
+                        val dCtx = createDisplayContext(disp)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            dCtx.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+                        } else dCtx
+                    } else this
+                } else this
                 ensureChannel()
                 // Attach visible overlay BEFORE startForeground on Android 15+ (FGS_SAW_RESTRICTIONS)
                 if (host == null) {
                     host = DualWindowOverlayHost(
-                        context = this,
+                        context = overlayCtx,
                         windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                         onCompositeScreenshotRequest = null,
                         onPassthroughModeChanged = null,
@@ -99,6 +112,7 @@ class InkOverlayService : Service() {
         const val ACTION_START = "com.dualplane.inkglass.ACTION_START"
         const val ACTION_STOP = "com.dualplane.inkglass.ACTION_STOP"
         const val EXTRA_GLASS_PAD = "extra_glass_pad"
+        const val EXTRA_DISPLAY_ID = "extra_display_id"
         private const val CHANNEL_ID = "inkglass_overlay"
         private const val NOTIF_ID = 4201
         @Volatile var isActive: Boolean = false
