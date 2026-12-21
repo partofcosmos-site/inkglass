@@ -52,7 +52,8 @@ class InkOverlayService : Service() {
                         windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                         onCompositeScreenshotRequest = null,
                         onPassthroughModeChanged = null,
-                        onCloseRequested = { closeAndStopSelf() }
+                        onCloseRequested = { closeAndStopSelf() },
+                        targetDisplayId = targetDisplayId
                     ).also { it.attach(glassPad) }
                 }
                 ServiceCompat.startForeground(

@@ -54,11 +54,12 @@ class DualWindowOverlayHost(
     private val onPassthroughModeChanged: ((passthrough: Boolean, glassPad: Boolean) -> Unit)?,
     private val onCloseRequested: () -> Unit,
     private val onAiCaptureRequest: ((onCaptured: (Bitmap) -> Unit) -> Unit)? = null,
-    private val onTwoFingerScrollRequest: ((x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) -> Unit)? = null
+    private val onTwoFingerScrollRequest: ((x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) -> Unit)? = null,
+    private val targetDisplayId: Int = -1
 ) {
     private val uiContext: Context = runCatching {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val display = dm?.getDisplay(if (targetDisplayId >= 0) targetDisplayId else Display.DEFAULT_DISPLAY)
         if (display != null) {
             if (Build.VERSION.SDK_INT >= 31) {
                 runCatching { context.createWindowContext(display, windowType, null) }
