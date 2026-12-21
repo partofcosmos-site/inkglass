@@ -8,6 +8,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:label="InkGlass"
@@ -103,6 +110,24 @@
                 android:value="CATEGORY_DISPLAY" />
         </service>
 
+        <!-- Dedicated Zero-Misfire Pop-Up App Launcher Quick Settings Tile (v12.4.0) -->
+        <service
+            android:name=".overlay.PopUpLauncherTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_ink"
+            android:label="Pop-Up Apps"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TILE_CATEGORY"
+                android:value="CATEGORY_UTILITIES" />
+        </service>
+
         <!-- Optional AccessibilityService: unlocks simultaneous S Pen write + finger scroll, Vol-Chord wake, & composite capture -->
         <service
             android:name=".overlay.InkAccessibilityService"
@@ -127,5 +152,11 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+            <activity
+            android:name=".GlassPadActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:screenOrientation="unspecified"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 </manifest>
