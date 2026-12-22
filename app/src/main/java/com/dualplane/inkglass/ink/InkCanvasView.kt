@@ -53,33 +53,69 @@ class InkCanvasView(context: Context) : View(context) {
     var autoCompactEnabled: Boolean = false
     private val pendingCompactIds = LinkedHashSet<Long>()
     private var compactAnimator: android.animation.ValueAnimator? = null
-    private val autoCompactRunnable = Runnable { runAutoCompactCluster() }
+    private val autoCompactRunnable = Runnable { runAutoCompactCluster(manual = false) }
 
-    private fun cancelPendingAutoCompact() {
+    private fun cancelPendingAutoCompact(clearPending: Boolean = false) {
         handler.removeCallbacks(autoCompactRunnable)
+        if (clearPending) pendingCompactIds.clear()
     }
 
     private fun scheduleAutoCompactIfEligible(stroke: InkStroke) {
-        if (!autoCompactEnabled) return
         if (stroke.snapped != null || stroke.ephemeralFadeMs > 0L) return
         if (stroke.brush != BrushType.PEN && stroke.brush != BrushType.FOUNTAIN) return
         pendingCompactIds.add(stroke.id)
+        if (!autoCompactEnabled) return
         handler.removeCallbacks(autoCompactRunnable)
-        handler.postDelayed(autoCompactRunnable, 760L)
+        handler.postDelayed(autoCompactRunnable, 1450L)
     }
 
-    private fun runAutoCompactCluster() {
-        if (!autoCompactEnabled || pendingCompactIds.isEmpty()) return
+    /** Manually compacts the most recent handwriting cluster on demand (long-press Fit). */
+    fun compactRecentClusterNow(): Boolean {
+        handler.removeCallbacks(autoCompactRunnable)
+        if (activePointerId != MotionEvent.INVALID_POINTER_ID) return false
+        val targetIds = if (pendingCompactIds.isNotEmpty()) {
+            pendingCompactIds.toSet().also { pendingCompactIds.clear() }
+        } else {
+            // Fall back to the last contiguous temporal burst (<= 4s gap) of pen strokes
+            val recent = ArrayList<InkStroke>()
+            for (i in strokes.indices.reversed()) {
+                val st = strokes[i]
+                if (st.snapped != null || (st.brush != BrushType.PEN && st.brush != BrushType.FOUNTAIN)) break
+                if (recent.isNotEmpty() && (recent.last().createdAtMs - st.createdAtMs) > 4000L) break
+                recent.add(st)
+                if (recent.size >= 18) break
+            }
+            recent.map { it.id }.toSet()
+        }
+        if (targetIds.isEmpty()) return false
+        return executeCompactForIds(targetIds, manual = true)
+    }
+
+    private fun runAutoCompactCluster(manual: Boolean = false) {
+        if (!manual && !autoCompactEnabled) return
+        if (pendingCompactIds.isEmpty()) return
         if (activePointerId != MotionEvent.INVALID_POINTER_ID) return
         val ids = pendingCompactIds.toSet()
         pendingCompactIds.clear()
+        executeCompactForIds(ids, manual = manual)
+    }
+
+    private fun executeCompactForIds(ids: Set<Long>, manual: Boolean): Boolean {
         val cluster = strokes.filter { it.id in ids }
-        val plan = SmartCompactEngine.buildPlan(cluster, resources.displayMetrics.density) ?: return
+        val existing = strokes.filter { it.id !in ids }
+        val plan = SmartCompactEngine.buildPlan(
+            cluster = cluster,
+            density = resources.displayMetrics.density,
+            existingStrokes = existing,
+            manualTrigger = manual
+        ) ?: return false
 
         compactAnimator?.cancel()
+        var wasCancelled = false
         val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 240L
+            duration = 220L
             addUpdateListener { va ->
+                if (wasCancelled) return@addUpdateListener
                 val frac = va.animatedValue as Float
                 val frame = SmartCompactEngine.interpolate(plan, frac).associateBy { it.id }
                 for (i in strokes.indices) {
@@ -89,7 +125,11 @@ class InkCanvasView(context: Context) : View(context) {
                 invalidate()
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: android.animation.Animator) {
+                    wasCancelled = true
+                }
                 override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (wasCancelled) return
                     val finalMap = plan.after.associateBy { it.id }
                     for (i in strokes.indices) {
                         finalMap[strokes[i].id]?.let { strokes[i] = it }
@@ -99,13 +139,14 @@ class InkCanvasView(context: Context) : View(context) {
                     notifyHistory()
                     onStrokesMutated?.invoke()
                     invalidate()
-                    val pct = (plan.scale * 100f).toInt()
-                    onSelectionFeedback?.invoke("Auto-Fit $pct%", "Write Big -> Compact (Undo anytime)")
+                    // Quiet micro-haptic instead of blocking bottom banner spam
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
             })
         }
         compactAnimator = anim
         anim.start()
+        return true
     }
     var zoomTargetRect: RectF? = null
         set(value) {
@@ -823,6 +864,7 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     fun undo() {
+        cancelPendingAutoCompact(clearPending = true)
         val cmd = undoStack.pollLast() ?: return
         undoBytes -= cmd.estimatedBytes()
         when (cmd) {
@@ -882,6 +924,7 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     fun clearAll() {
+        cancelPendingAutoCompact(clearPending = true)
         if (strokes.isEmpty()) return
         pushUndoInternal(UndoCommand.ClearAll(strokes.toList()), clearRedo = true)
         strokes.clear()
@@ -931,6 +974,7 @@ class InkCanvasView(context: Context) : View(context) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancelPendingAutoCompact(clearPending = false)
                 if (localCoords) requestUnbufferedDispatch(event)
                 multiTouchActive = false
                 multiTouchMaxPointers = 1

@@ -90,10 +90,8 @@ object InkSettings {
     }
 
     fun isAutoCompactEnabled(context: Context): Boolean {
-        val p = prefs(context)
-        if (p.contains(KEY_AUTO_COMPACT)) return p.getBoolean(KEY_AUTO_COMPACT, false)
-        // Default ON for non-S-Pen phone screens (<600dp), OFF for tablets
-        return context.resources.configuration.smallestScreenWidthDp < 600
+        // Opt-in via the 1-tap Fit pill so sketching/diagrams are never unexpectedly resized
+        return prefs(context).getBoolean(KEY_AUTO_COMPACT, false)
     }
 
     fun setAutoCompactEnabled(context: Context, enabled: Boolean) {

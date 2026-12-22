@@ -210,4 +210,75 @@ class InkGlassEngineTest {
         )
         assertTrue(!com.dualplane.inkglass.ink.ScribbleEraserDetector.isScratchOut(normalLine))
     }
+
+    @Test
+    fun smartCompactEngineSkipsSingleLinesBondsAndAttachedDiagramsButCompactsBigWords() {
+        val density = 3.0f // ~480dpi phone
+        fun strokeOf(vararg xy: Pair<Float, Float>): InkStroke {
+            val pts = xy.mapIndexed { idx, (x, y) -> StrokePoint(x, y, 0.7f, idx * 8_000_000L) }
+            return InkStroke(
+                brush = BrushType.PEN,
+                color = 0xFF38BDF8.toInt(),
+                baseWidth = 8f,
+                points = pts,
+                bounds = InkStroke.computeBounds(pts, null, 14f)
+            )
+        }
+
+        // 1. Single diagonal slash/bond line must NEVER auto-compact
+        val singleSlash = strokeOf(100f to 100f, 220f to 360f)
+        assertNull(
+            "Single diagonal line must not auto-compact",
+            com.dualplane.inkglass.ink.SmartCompactEngine.buildPlan(listOf(singleSlash), density)
+        )
+
+        // 2. Pair of straight bond lines (e.g. double bond =) must NEVER auto-compact
+        val bond1 = strokeOf(100f to 100f, 100f to 360f)
+        val bond2 = strokeOf(130f to 100f, 130f to 360f)
+        assertNull(
+            "Straight bond lines must not auto-compact",
+            com.dualplane.inkglass.ink.SmartCompactEngine.buildPlan(listOf(bond1, bond2), density)
+        )
+
+        // 3. Large multi-stroke handwriting word (>78dp = 234px) DOES auto-compact to readable 58%..82%
+        val letterC = strokeOf(
+            180f to 100f, 110f to 115f, 90f to 220f, 110f to 340f, 190f to 355f
+        )
+        val letterH1 = strokeOf(230f to 100f, 230f to 355f)
+        val letterH2 = strokeOf(230f to 225f, 320f to 225f, 320f to 355f)
+        val letter3 = strokeOf(
+            360f to 160f, 440f to 160f, 390f to 250f, 450f to 310f, 360f to 360f
+        )
+        val wordPlan = com.dualplane.inkglass.ink.SmartCompactEngine.buildPlan(
+            listOf(letterC, letterH1, letterH2, letter3),
+            density
+        )
+        assertNotNull("Large multi-stroke word CH3 should auto-compact", wordPlan)
+        assertTrue(
+            "Scale should stay readable (0.58..0.82), got ${wordPlan!!.scale}",
+            wordPlan.scale in 0.58f..0.82f
+        )
+
+        // 4. Label vertically attached to an existing vertical bond must NOT detach/auto-compact
+        val existingBond = strokeOf(250f to 10f, 250f to 95f)
+        val attachedPlan = com.dualplane.inkglass.ink.SmartCompactEngine.buildPlan(
+            cluster = listOf(letterC, letterH1, letterH2, letter3),
+            density = density,
+            existingStrokes = listOf(existingBond),
+            manualTrigger = false
+        )
+        assertNull(
+            "Cluster vertically attached to an existing bond must not auto-compact",
+            attachedPlan
+        )
+
+        // 5. Explicit manualTrigger (long-press Fit) still compacts on demand
+        val manualPlan = com.dualplane.inkglass.ink.SmartCompactEngine.buildPlan(
+            cluster = listOf(letterC, letterH1, letterH2, letter3),
+            density = density,
+            existingStrokes = listOf(existingBond),
+            manualTrigger = true
+        )
+        assertNotNull("Manual long-press Fit should compact on demand", manualPlan)
+    }
 }

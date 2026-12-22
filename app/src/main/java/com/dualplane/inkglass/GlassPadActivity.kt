@@ -42,7 +42,7 @@ class GlassPadActivity : Activity() {
             activeColor = 0xFF38BDF8.toInt()
             baseStrokeWidth = 9.0f * dp / 2f
             holdToSnapEnabled = true
-            autoCompactEnabled = true
+            autoCompactEnabled = InkSettings.isAutoCompactEnabled(this@GlassPadActivity)
             setBackgroundColor(Color.TRANSPARENT)
         }
         root.addView(
@@ -70,9 +70,10 @@ class GlassPadActivity : Activity() {
             textSize = 14f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
+        val initFitOn = canvasView.autoCompactEnabled
         statusText = TextView(this).apply {
-            text = "   ·   Auto-Fit ON"
-            setTextColor(0xFF34D399.toInt())
+            text = if (initFitOn) "   ·   Auto-Fit ON" else "   ·   Auto-Fit OFF"
+            setTextColor(if (initFitOn) 0xFF34D399.toInt() else 0xFF94A3B8.toInt())
             textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
@@ -149,9 +150,13 @@ class GlassPadActivity : Activity() {
         addGap(14)
 
         lateinit var fitBtn: TextView
-        fitBtn = makeBtn("Fit ON", 0xFF34D399.toInt()) {
+        fitBtn = makeBtn(
+            if (initFitOn) "Fit ON" else "Fit OFF",
+            if (initFitOn) 0xFF34D399.toInt() else 0xFF94A3B8.toInt()
+        ) {
             val next = !canvasView.autoCompactEnabled
             canvasView.autoCompactEnabled = next
+            InkSettings.setAutoCompactEnabled(this, next)
             fitBtn.text = if (next) "Fit ON" else "Fit OFF"
             fitBtn.setTextColor(if (next) 0xFF34D399.toInt() else 0xFF94A3B8.toInt())
             statusText.text = if (next) "   ·   Auto-Fit ON" else "   ·   Auto-Fit OFF"

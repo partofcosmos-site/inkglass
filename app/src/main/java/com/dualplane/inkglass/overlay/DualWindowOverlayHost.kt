@@ -1427,7 +1427,20 @@ class DualWindowOverlayHost(
             canvasView.autoCompactEnabled = next
             InkSettings.setAutoCompactEnabled(uiContext, next)
             refreshFitPillStyle()
-            android.widget.Toast.makeText(uiContext, if (next) "Auto-Fit ON: write big, compacts after pause" else "Auto-Fit OFF", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(
+                uiContext,
+                if (next) "Auto-Fit ON: write big (>78dp), compacts after 1.5s" else "Auto-Fit OFF (long-press Fit to compact now)",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }.apply {
+            setOnLongClickListener {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                val ok = canvasView.compactRecentClusterNow()
+                if (!ok) {
+                    android.widget.Toast.makeText(uiContext, "Nothing large enough to compact", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
         }
         refreshFitPillStyle()
         aiPillBtn = makeMiniPillBtn("\u2726 AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt(), compact = compactDock) {

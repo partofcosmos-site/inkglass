@@ -10,13 +10,15 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * InkGlass v12.5.0 — Non-Intrusive Phone-User "Write Big -> Auto-Compact" Engine.
+ * InkGlass v12.8.0 — Smart Auto-Fit 2.0 ("Write Big -> Compact") Engine.
  *
- * Lets phone users write naturally large with a finger without cramped zoom boxes:
- * - Zero mid-stroke interference (only runs after a quiet ~750ms post-stroke pause).
- * - Triggers only when the uncompacted handwriting cluster exceeds comfortable reading height.
- * - Smoothly compacts (0.45x–0.72x) anchored at the cluster's left-baseline origin,
- *   scales stroke width proportionally, and gently levels accidental wrist tilt (<= 10 deg).
+ * Designed for real phone note-taking, math, and chemistry without hijacking diagrams:
+ * - Never shrinks single strokes, straight bond lines, slashes, or tall 2D structures.
+ * - Respects spatial attachment: skips labels drawn vertically attached to existing bonds/diagrams
+ *   so chemical formulas (e.g. (CH3)3C-CH=CH2) and circuits never detach or shatter.
+ * - Triggers only on genuinely large handwriting (>78dp) after a human 1.45s thinking pause,
+ *   compacting to a comfortable readable 50dp target (0.58x–0.82x) with bold legibility.
+ * - Supports explicit on-demand manualTrigger (long-press Fit) with looser gates.
  * - Fully reversible via UndoCommand.ReplaceStrokes.
  */
 object SmartCompactEngine {
@@ -30,9 +32,61 @@ object SmartCompactEngine {
         val angleRad: Float
     )
 
+    private fun strokePathLength(st: InkStroke): Float {
+        val pts = st.points
+        if (pts.size < 2) return 0f
+        var sum = 0f
+        for (i in 1 until pts.size) {
+            sum += hypot((pts[i].x - pts[i - 1].x).toDouble(), (pts[i].y - pts[i - 1].y).toDouble()).toFloat()
+        }
+        return sum
+    }
+
+    private fun isSimpleConnectorOrLine(st: InkStroke, density: Float): Boolean {
+        val pts = st.points
+        if (pts.size < 2) return true
+        val pathLen = strokePathLength(st)
+        if (pathLen < 32f * density) return true
+        val endToEnd = hypot(
+            (pts.last().x - pts.first().x).toDouble(),
+            (pts.last().y - pts.first().y).toDouble()
+        ).toFloat()
+        // Straight bond line, slash, underline, or axis (>= 84% straight)
+        return (endToEnd / pathLen) >= 0.84f
+    }
+
+    private fun isVerticallyAttachedToDiagram(
+        clusterBox: RectF,
+        existingStrokes: List<InkStroke>,
+        density: Float
+    ): Boolean {
+        if (existingStrokes.isEmpty()) return false
+        val vGapTol = 18f * density
+        val hOverlapTol = 8f * density
+        for (ex in existingStrokes) {
+            val eb = ex.bounds
+            // Check horizontal overlap (cluster sits directly above, below, or overlapping existing ink)
+            val horizOverlap = min(clusterBox.right, eb.right) - max(clusterBox.left, eb.left)
+            if (horizOverlap < -hOverlapTol) continue
+
+            // Check if vertically touching, overlapping, or directly above/below within bond gap
+            val vertGap = max(0f, max(clusterBox.top - eb.bottom, eb.top - clusterBox.bottom))
+            if (vertGap <= vGapTol) {
+                // Allow normal left-to-right same-line continuation ONLY if existing stroke is strictly to the left
+                val strictlyLeftSameLine = eb.right <= clusterBox.left + 10f * density
+                if (!strictlyLeftSameLine) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     fun buildPlan(
         cluster: List<InkStroke>,
-        density: Float
+        density: Float,
+        existingStrokes: List<InkStroke> = emptyList(),
+        manualTrigger: Boolean = false
     ): CompactPlan? {
         if (cluster.isEmpty()) return null
         val eligible = cluster.filter {
@@ -53,21 +107,46 @@ object SmartCompactEngine {
         val clusterH = box.height()
         if (clusterH <= 1f || clusterW <= 1f) return null
 
-        val minTriggerH = 56f * density
-        val targetH = 34f * density
+        val minTriggerH = (if (manualTrigger) 48f else 78f) * density
+        val targetH = 50f * density
         if (clusterH < minTriggerH) return null
 
-        // Skip huge full-screen diagrams/boxes (only compact handwriting-sized strokes)
-        val maxHandwritingH = 260f * density
+        // Skip huge full-screen diagrams/boxes (only compact handwriting-sized clusters)
+        val maxHandwritingH = (if (manualTrigger) 300f else 220f) * density
         if (clusterH > maxHandwritingH) return null
 
-        val scale = (targetH / clusterH).coerceIn(0.45f, 0.72f)
+        if (!manualTrigger) {
+            // 1. Never auto-shrink a single stroke unless it is clearly a long looped cursive word
+            if (eligible.size == 1) {
+                val st = eligible[0]
+                val pathLen = strokePathLength(st)
+                val isLongCursiveWord = clusterW >= 145f * density &&
+                    !isSimpleConnectorOrLine(st, density) &&
+                    pathLen >= 3.2f * max(clusterW, clusterH)
+                if (!isLongCursiveWord) return null
+            }
+
+            // 2. Never auto-shrink clusters made solely of straight connector/bond lines (e.g. =, +, |, /)
+            if (eligible.all { isSimpleConnectorOrLine(it, density) }) return null
+
+            // 3. Never auto-shrink tall vertical diagrams / chemical stacks (height > width)
+            if (clusterH > 105f * density && clusterW < clusterH * 0.90f) return null
+
+            // 4. Never detach a label/group drawn vertically attached to an existing bond or diagram
+            if (isVerticallyAttachedToDiagram(box, existingStrokes, density)) return null
+        }
+
+        val minScale = if (manualTrigger) 0.55f else 0.58f
+        val maxScale = if (manualTrigger) 0.85f else 0.82f
+        val scale = (targetH / clusterH).coerceIn(minScale, maxScale)
+        if (!manualTrigger && scale > 0.86f) return null
+
         val pivotX = box.left
         val pivotY = box.top + clusterH * 0.78f
 
-        // Gentle baseline leveling only on horizontal word-like clusters (width >= 1.6 * height)
+        // Gentle baseline leveling only on horizontal multi-stroke words (width >= 1.85 * height, <= 6 deg)
         var angleRad = 0f
-        if (eligible.size >= 2 && clusterW >= clusterH * 1.6f) {
+        if (eligible.size >= 3 && clusterW >= clusterH * 1.85f) {
             var sumX = 0.0
             var sumY = 0.0
             var count = 0
@@ -78,7 +157,7 @@ object SmartCompactEngine {
                 sumY += by
                 count++
             }
-            if (count >= 2) {
+            if (count >= 3) {
                 val meanX = sumX / count
                 val meanY = sumY / count
                 var num = 0.0
@@ -89,10 +168,10 @@ object SmartCompactEngine {
                     num += dx * dy
                     den += dx * dx
                 }
-                if (den > (24.0 * density) * (24.0 * density)) {
+                if (den > (28.0 * density) * (28.0 * density)) {
                     val slope = num / den
                     val rawAngle = -atan(slope).toFloat()
-                    val maxRad = Math.toRadians(10.0).toFloat()
+                    val maxRad = Math.toRadians(6.0).toFloat()
                     angleRad = rawAngle.coerceIn(-maxRad, maxRad)
                 }
             }
@@ -136,7 +215,8 @@ object SmartCompactEngine {
                 val ry = pivotY + dx * sinA + dy * cosA
                 p.copy(x = rx, y = ry)
             }
-            val newWidth = (st.baseWidth * (0.35f + 0.65f * scale)).coerceIn(2.0f, 48f)
+            // Keep shrunk handwriting crisp and readable over dark video backgrounds
+            val newWidth = (st.baseWidth * (0.55f + 0.45f * scale)).coerceIn(2.6f, 48f)
             val newRibbon = if (st.snapped == null && (st.brush == BrushType.PEN || st.brush == BrushType.FOUNTAIN)) {
                 LiquidInkBuilder.buildRibbonPath(newPts, newWidth, st.brush == BrushType.FOUNTAIN, Path())
             } else null
