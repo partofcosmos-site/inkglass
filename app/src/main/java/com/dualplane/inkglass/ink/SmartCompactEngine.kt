@@ -1,7 +1,6 @@
-package com.dualplane.inkglass.ink
+﻿package com.dualplane.inkglass.ink
 
 import android.graphics.Path
-import android.graphics.RectF
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -23,6 +22,11 @@ import kotlin.math.sin
  */
 object SmartCompactEngine {
 
+    private data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        val width: Float get() = right - left
+        val height: Float get() = bottom - top
+    }
+
     data class CompactPlan(
         val before: List<InkStroke>,
         val after: List<InkStroke>,
@@ -31,6 +35,22 @@ object SmartCompactEngine {
         val pivotY: Float,
         val angleRad: Float
     )
+
+    private fun pointsBox(st: InkStroke): Box? {
+        val pts = st.points
+        if (pts.isEmpty()) return null
+        var l = Float.MAX_VALUE
+        var t = Float.MAX_VALUE
+        var r = -Float.MAX_VALUE
+        var b = -Float.MAX_VALUE
+        for (p in pts) {
+            if (p.x < l) l = p.x
+            if (p.y < t) t = p.y
+            if (p.x > r) r = p.x
+            if (p.y > b) b = p.y
+        }
+        return Box(l, t, r, b)
+    }
 
     private fun strokePathLength(st: InkStroke): Float {
         val pts = st.points
@@ -56,7 +76,7 @@ object SmartCompactEngine {
     }
 
     private fun isVerticallyAttachedToDiagram(
-        clusterBox: RectF,
+        clusterBox: Box,
         existingStrokes: List<InkStroke>,
         density: Float
     ): Boolean {
@@ -64,7 +84,7 @@ object SmartCompactEngine {
         val vGapTol = 18f * density
         val hOverlapTol = 8f * density
         for (ex in existingStrokes) {
-            val eb = ex.bounds
+            val eb = pointsBox(ex) ?: continue
             // Check horizontal overlap (cluster sits directly above, below, or overlapping existing ink)
             val horizOverlap = min(clusterBox.right, eb.right) - max(clusterBox.left, eb.left)
             if (horizOverlap < -hOverlapTol) continue
@@ -96,15 +116,23 @@ object SmartCompactEngine {
         }
         if (eligible.isEmpty()) return null
 
-        val box = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+        var left = Float.MAX_VALUE
+        var top = Float.MAX_VALUE
+        var right = -Float.MAX_VALUE
+        var bottom = -Float.MAX_VALUE
+        val boxes = ArrayList<Box>(eligible.size)
         for (st in eligible) {
-            box.left = min(box.left, st.bounds.left)
-            box.top = min(box.top, st.bounds.top)
-            box.right = max(box.right, st.bounds.right)
-            box.bottom = max(box.bottom, st.bounds.bottom)
+            val b = pointsBox(st) ?: continue
+            boxes.add(b)
+            left = min(left, b.left)
+            top = min(top, b.top)
+            right = max(right, b.right)
+            bottom = max(bottom, b.bottom)
         }
-        val clusterW = box.width()
-        val clusterH = box.height()
+        if (boxes.isEmpty()) return null
+        val box = Box(left, top, right, bottom)
+        val clusterW = box.width
+        val clusterH = box.height
         if (clusterH <= 1f || clusterW <= 1f) return null
 
         val minTriggerH = (if (manualTrigger) 48f else 78f) * density
@@ -146,34 +174,28 @@ object SmartCompactEngine {
 
         // Gentle baseline leveling only on horizontal multi-stroke words (width >= 1.85 * height, <= 6 deg)
         var angleRad = 0f
-        if (eligible.size >= 3 && clusterW >= clusterH * 1.85f) {
+        if (boxes.size >= 3 && clusterW >= clusterH * 1.85f) {
             var sumX = 0.0
             var sumY = 0.0
-            var count = 0
-            for (st in eligible) {
-                val cx = (st.bounds.left + st.bounds.right) * 0.5
-                val by = st.bounds.bottom.toDouble()
-                sumX += cx
-                sumY += by
-                count++
+            for (b in boxes) {
+                sumX += (b.left + b.right) * 0.5
+                sumY += b.bottom.toDouble()
             }
-            if (count >= 3) {
-                val meanX = sumX / count
-                val meanY = sumY / count
-                var num = 0.0
-                var den = 0.0
-                for (st in eligible) {
-                    val dx = (st.bounds.left + st.bounds.right) * 0.5 - meanX
-                    val dy = st.bounds.bottom.toDouble() - meanY
-                    num += dx * dy
-                    den += dx * dx
-                }
-                if (den > (28.0 * density) * (28.0 * density)) {
-                    val slope = num / den
-                    val rawAngle = -atan(slope).toFloat()
-                    val maxRad = Math.toRadians(6.0).toFloat()
-                    angleRad = rawAngle.coerceIn(-maxRad, maxRad)
-                }
+            val meanX = sumX / boxes.size
+            val meanY = sumY / boxes.size
+            var num = 0.0
+            var den = 0.0
+            for (b in boxes) {
+                val dx = (b.left + b.right) * 0.5 - meanX
+                val dy = b.bottom.toDouble() - meanY
+                num += dx * dy
+                den += dx * dx
+            }
+            if (den > (28.0 * density) * (28.0 * density)) {
+                val slope = num / den
+                val rawAngle = -atan(slope).toFloat()
+                val maxRad = Math.toRadians(6.0).toFloat()
+                angleRad = rawAngle.coerceIn(-maxRad, maxRad)
             }
         }
 
