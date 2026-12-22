@@ -69,59 +69,8 @@ object PopUpLauncherOverlay {
      * 3. Fallback to ACTION_ASSIST only if system blocks both native entrypoints.
      */
     fun triggerCircleToSearch(context: Context) {
-        ensureHiddenApiUnlocked()
         dismiss()
-
-        // Method 1: Android 15-17 native ContextualSearchManager
-        val csmOk = runCatching {
-            val csm = context.getSystemService("contextual_search") ?: return@runCatching false
-            val method = csm.javaClass.getMethod("startContextualSearch", Int::class.javaPrimitiveType)
-            method.invoke(csm, 1)
-            true
-        }.getOrDefault(false)
-        if (csmOk) return
-
-        // Method 2: MiCTS-style IVoiceInteractionManagerService.showSessionFromSession (omni.entry_point = 1)
-        val vimsOk = runCatching {
-            val smClass = Class.forName("android.os.ServiceManager")
-            val getService = smClass.getMethod("getService", String::class.java)
-            val binder = getService.invoke(null, "voiceinteraction") as? IBinder ?: return@runCatching false
-            val stubClass = Class.forName("com.android.internal.app.IVoiceInteractionManagerService\$Stub")
-            val vims = stubClass.getMethod("asInterface", IBinder::class.java).invoke(null, binder) ?: return@runCatching false
-
-            val args = Bundle().apply {
-                putInt("omni.entry_point", 1)
-                putLong("invocation_time_ms", SystemClock.elapsedRealtime())
-                putBoolean("omni.is_triggered_from_gesture", true)
-            }
-            val flags = 7 // SHOW_WITH_ASSIST | SHOW_WITH_SCREENSHOT | SHOW_SOURCE_ASSIST_GESTURE
-            val showMethod4 = vims.javaClass.methods.firstOrNull {
-                it.name == "showSessionFromSession" && it.parameterTypes.size == 4
-            }
-            val res = if (showMethod4 != null) {
-                showMethod4.invoke(vims, null, args, flags, if (Build.VERSION.SDK_INT >= 30) context.attributionTag else null)
-            } else {
-                val showMethod3 = vims.javaClass.methods.firstOrNull {
-                    it.name == "showSessionFromSession" && it.parameterTypes.size == 3
-                } ?: return@runCatching false
-                showMethod3.invoke(vims, null, args, flags)
-            }
-            res as? Boolean ?: true
-        }.getOrDefault(false)
-        if (vimsOk) return
-
-        // Method 3: Fallback
-        val fallbackOk = runCatching {
-            val intent = Intent(Intent.ACTION_ASSIST).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra("omni.entry_point", 1)
-            }
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
-        if (!fallbackOk) {
-            Toast.makeText(context, "Long-press bottom nav bar for Circle to Search", Toast.LENGTH_SHORT).show()
-        }
+        CircleToSearchTrigger.launch(context, delayMs = 50L, withHaptic = true)
     }
 
     private val PRIORITY_PACKAGES = listOf(

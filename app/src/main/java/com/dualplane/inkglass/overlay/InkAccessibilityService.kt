@@ -58,10 +58,14 @@ class InkAccessibilityService : AccessibilityService() {
     @Volatile private var saliencyCaptureInFlight: Boolean = false
     private val saliencyExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    // Simultaneous Vol Up + Vol Down quick chord state (<140ms window)
+    // Simultaneous Vol Up + Vol Down Dual-Action Chord:
+    //   - Quick tap (<420ms)  -> toggle InkGlass overlay
+    //   - Hold (>=420ms)      -> fire God-Tier Native Circle to Search (zero misfire!)
     private var volUpDownMs = 0L
     private var volDownDownMs = 0L
     private var chordConsumed = false
+    private var chordHoldFired = false
+    private var chordHoldRunnable: Runnable? = null
     private var pendingReplayKey = 0
     private var pendingReplayRunnable: Runnable? = null
     private var volDownEraserArmed = false
@@ -175,6 +179,10 @@ class InkAccessibilityService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
+                if (chordConsumed) {
+                    // Suppress key repeats while holding Vol Up + Vol Down chord for Circle to Search
+                    return true
+                }
                 if (code == KeyEvent.KEYCODE_VOLUME_DOWN && volDownEraserArmed) {
                     return true
                 }
@@ -194,11 +202,10 @@ class InkAccessibilityService : AccessibilityService() {
                 val otherMs = if (code == KeyEvent.KEYCODE_VOLUME_UP) volDownDownMs else volUpDownMs
                 if (otherMs > 0L && kotlin.math.abs(now - otherMs) <= VOL_CHORD_WINDOW_MS) {
                     chordConsumed = true
+                    chordHoldFired = false
                     cancelPendingReplay()
                     disengageVolDownEraser()
-                    volUpDownMs = 0L
-                    volDownDownMs = 0L
-                    mainHandler.post { toggleOverlay(glassPad = false) }
+                    scheduleChordHoldCts()
                     return true
                 }
                 chordConsumed = false
@@ -218,7 +225,15 @@ class InkAccessibilityService : AccessibilityService() {
             KeyEvent.ACTION_UP -> {
                 if (code == KeyEvent.KEYCODE_VOLUME_UP) volUpDownMs = 0L else volDownDownMs = 0L
                 if (chordConsumed) {
-                    if (volUpDownMs == 0L && volDownDownMs == 0L) chordConsumed = false
+                    cancelChordHoldCts()
+                    if (!chordHoldFired) {
+                        chordHoldFired = true
+                        mainHandler.post { toggleOverlay(glassPad = false) }
+                    }
+                    if (volUpDownMs == 0L && volDownDownMs == 0L) {
+                        chordConsumed = false
+                        chordHoldFired = false
+                    }
                     return true
                 }
                 if (code == KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -260,6 +275,24 @@ class InkAccessibilityService : AccessibilityService() {
         pendingReplayRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingReplayRunnable = null
         pendingReplayKey = 0
+    }
+
+    private fun scheduleChordHoldCts() {
+        cancelChordHoldCts()
+        val r = Runnable {
+            chordHoldRunnable = null
+            if (chordConsumed && !chordHoldFired && volUpDownMs > 0L && volDownDownMs > 0L) {
+                chordHoldFired = true
+                CircleToSearchTrigger.launch(this@InkAccessibilityService, delayMs = 0L, withHaptic = true)
+            }
+        }
+        chordHoldRunnable = r
+        mainHandler.postDelayed(r, VOL_CHORD_HOLD_CTS_MS)
+    }
+
+    private fun cancelChordHoldCts() {
+        chordHoldRunnable?.let { mainHandler.removeCallbacks(it) }
+        chordHoldRunnable = null
     }
 
     private fun scheduleVolDownEraserArm() {
@@ -658,6 +691,7 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val VOL_CHORD_HOLD_CTS_MS = 420L
         private const val VOL_CHORD_WINDOW_MS = 140L
 
         @Volatile var isRunning: Boolean = false
