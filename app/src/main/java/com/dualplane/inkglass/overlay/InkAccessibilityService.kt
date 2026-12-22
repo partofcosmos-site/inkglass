@@ -53,6 +53,10 @@ class InkAccessibilityService : AccessibilityService() {
     private var stylusCapturedByToolbar = false
     private var stylusYieldedToPeerOverlay = false
     private var lastForegroundPkg: String? = null
+    @Volatile private var cachedSaliencyGrid: com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine.OccupancyGrid? = null
+    @Volatile private var lastSaliencyCaptureMs: Long = 0L
+    @Volatile private var saliencyCaptureInFlight: Boolean = false
+    private val saliencyExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     // Simultaneous Vol Up + Vol Down quick chord state (<140ms window)
     private var volUpDownMs = 0L
@@ -337,10 +341,75 @@ class InkAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
-        if (pkg == packageName || pkg == "com.android.systemui" || pkg.contains("inputmethod")) return
+        val cls = event.className?.toString()
+        if (pkg == packageName || pkg.contains("inputmethod")) return
+
+        // Android 17 Tapjacking Auto-Yield: hide overlay instantly on Media Picker, PackageInstaller, Permissions
+        if (OverlayCoexistenceProtocol.isSensitiveSystemWindow(pkg, cls)) {
+            host?.setSensitiveYield(true)
+            return
+        }
+        if (pkg == "com.android.systemui") return
+
+        // Normal foreground app resumed -> restore overlay seamlessly & refresh saliency map silently
+        host?.setSensitiveYield(false)
         if (pkg != lastForegroundPkg) {
             lastForegroundPkg = pkg
             host?.onForegroundAppChanged(pkg)
+            cachedSaliencyGrid = null
+            if (host?.isAttached == true) {
+                mainHandler.postDelayed({ refreshSaliencyGridSilently(force = false) }, 320L)
+            }
+        }
+    }
+
+    /**
+     * Returns the latest cached <15ms screen-saliency occupancy grid and triggers a silent
+     * background refresh if stale (>4s) so Auto-Fit never blocks or flickers the UI.
+     */
+    fun getCachedSaliencyGrid(): com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine.OccupancyGrid? {
+        val now = System.currentTimeMillis()
+        val current = cachedSaliencyGrid
+        if (current == null || (now - lastSaliencyCaptureMs) > 4000L) {
+            refreshSaliencyGridSilently(force = false)
+        }
+        return current
+    }
+
+    fun refreshSaliencyGridSilently(force: Boolean = false) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastSaliencyCaptureMs) < 3000L) return
+        if (saliencyCaptureInFlight) return
+        saliencyCaptureInFlight = true
+        lastSaliencyCaptureMs = now
+        val dm = resources.displayMetrics
+        val sw = dm.widthPixels
+        val sh = dm.heightPixels
+        runCatching {
+            takeScreenshot(Display.DEFAULT_DISPLAY, saliencyExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    runCatching {
+                        screenshot.hardwareBuffer.use { hb ->
+                            val hwBmp = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                            val soft = hwBmp?.copy(Bitmap.Config.ARGB_8888, false)
+                            hwBmp?.recycle()
+                            if (soft != null) {
+                                cachedSaliencyGrid = com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine
+                                    .fromBitmap(soft, sw, sh, System.currentTimeMillis())
+                                soft.recycle()
+                            }
+                        }
+                    }
+                    saliencyCaptureInFlight = false
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    saliencyCaptureInFlight = false
+                }
+            })
+        }.onFailure {
+            saliencyCaptureInFlight = false
         }
     }
 
@@ -390,6 +459,7 @@ class InkAccessibilityService : AccessibilityService() {
             }
         ).also { h ->
             h.attach(glassPad)
+            mainHandler.postDelayed({ refreshSaliencyGridSilently(force = true) }, 260L)
             lastForegroundPkg?.let { h.onForegroundAppChanged(it) }
             isOverlayVisible = true
             if (!glassPad && stylusSplitCapable) {

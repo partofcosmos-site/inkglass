@@ -51,8 +51,17 @@ class InkCanvasView(context: Context) : View(context) {
     var autoStraightenHighlighter: Boolean = true
     var vanishingInkEnabled: Boolean = false
     var autoCompactEnabled: Boolean = false
+    var screenSaliencyProvider: (() -> ScreenSaliencyLayoutEngine.OccupancyGrid?)? = null
     private val pendingCompactIds = LinkedHashSet<Long>()
     private var compactAnimator: android.animation.ValueAnimator? = null
+    private var activeGlideTargetRect: RectF? = null
+    private var activeGlideAlpha: Float = 0f
+    private val glideTargetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f
+        color = Color.parseColor("#38BDF8")
+        pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
+    }
     private val autoCompactRunnable = Runnable { runAutoCompactCluster(manual = false) }
 
     private fun cancelPendingAutoCompact(clearPending: Boolean = false) {
@@ -107,16 +116,25 @@ class InkCanvasView(context: Context) : View(context) {
             cluster = cluster,
             density = resources.displayMetrics.density,
             existingStrokes = existing,
-            manualTrigger = manual
+            manualTrigger = manual,
+            saliencyGrid = screenSaliencyProvider?.invoke()
         ) ?: return false
 
         compactAnimator?.cancel()
         var wasCancelled = false
+        activeGlideTargetRect = if (plan.movedToWhitespace) {
+            RectF(plan.targetLeft - 8f, plan.targetTop - 8f, plan.targetRight + 8f, plan.targetBottom + 8f)
+        } else null
+        activeGlideAlpha = if (plan.movedToWhitespace) 1f else 0f
+
         val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 220L
+            duration = if (plan.movedToWhitespace) 280L else 220L
             addUpdateListener { va ->
                 if (wasCancelled) return@addUpdateListener
                 val frac = va.animatedValue as Float
+                if (plan.movedToWhitespace) {
+                    activeGlideAlpha = (1f - frac).coerceIn(0f, 1f)
+                }
                 val frame = SmartCompactEngine.interpolate(plan, frac).associateBy { it.id }
                 for (i in strokes.indices) {
                     frame[strokes[i].id]?.let { strokes[i] = it }
@@ -127,8 +145,12 @@ class InkCanvasView(context: Context) : View(context) {
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationCancel(animation: android.animation.Animator) {
                     wasCancelled = true
+                    activeGlideTargetRect = null
+                    activeGlideAlpha = 0f
                 }
                 override fun onAnimationEnd(animation: android.animation.Animator) {
+                    activeGlideTargetRect = null
+                    activeGlideAlpha = 0f
                     if (wasCancelled) return
                     val finalMap = plan.after.associateBy { it.id }
                     for (i in strokes.indices) {
@@ -1471,6 +1493,13 @@ class InkCanvasView(context: Context) : View(context) {
 
         // -1. InkBeam photo/screenshot backdrop layer (rendered beneath all strokes)
         drawBackdropInternal(canvas, width.toFloat(), height.toFloat(), backdropDstRect)
+
+        // -0.5. Vision-Saliency Auto-Fit landing slot preview pulse (280ms)
+        val glideRect = activeGlideTargetRect
+        if (glideRect != null && activeGlideAlpha > 0.02f) {
+            glideTargetPaint.alpha = (activeGlideAlpha * 210f).toInt().coerceIn(0, 255)
+            canvas.drawRoundRect(glideRect, 14f, 14f, glideTargetPaint)
+        }
 
         // 0. Cinema Spotlight Dimmer pass (dims everything OUTSIDE all active spotlight rects)
         val liveSpotlight = activeSnapped as? SnappedGeometry.SpotlightRect

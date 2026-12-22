@@ -30,6 +30,60 @@ object OverlayCoexistenceProtocol {
     const val PEER_OVERLAY_HALO_DP: Float = 10f
     const val FULLSCREEN_COVERAGE_THRESHOLD: Float = 0.75f
 
+    private val SENSITIVE_PACKAGES = setOf(
+        "com.google.android.providers.media.module",
+        "com.android.providers.media",
+        "com.android.providers.media.module",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+        "com.samsung.android.packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.samsung.android.biometrics.app.setting",
+        "com.android.credentialmanager"
+    )
+
+    /**
+     * Pure predicate (JVM unit-testable) for Android 14-17 tapjacking protection:
+     * When sensitive system surfaces (Media Picker / PhotoPicker, PackageInstaller,
+     * PermissionController, Biometric/Credential prompts, or Play Store install dialogs)
+     * appear in the foreground, InkGlass automatically yields its TYPE_APPLICATION_OVERLAY
+     * layers (View.GONE) so Android's InputDispatcher never blocks user taps with
+     * "Media picker blocked" or tapjacking rejections, then seamlessly restores ink when
+     * returning to normal apps.
+     */
+    fun isSensitiveSystemWindow(pkgName: String?, className: String? = null): Boolean {
+        val pkg = pkgName?.trim()?.lowercase().orEmpty()
+        if (pkg.isEmpty()) return false
+        if (pkg in SENSITIVE_PACKAGES) return true
+
+        val cls = className?.trim()?.lowercase().orEmpty()
+        if (cls.isNotEmpty()) {
+            if (cls.contains("photopicker") ||
+                cls.contains("mediapicker") ||
+                cls.contains("grantpermissions") ||
+                cls.contains("packageinstaller") ||
+                cls.contains("installstaging") ||
+                cls.contains("uninstalleractivity") ||
+                cls.contains("biometricprompt") ||
+                cls.contains("credentialselector")
+            ) {
+                return true
+            }
+            if (pkg == "com.android.vending" && (
+                    cls.contains("install") ||
+                    cls.contains("protect") ||
+                    cls.contains("verify") ||
+                    cls.contains("purchase") ||
+                    cls.contains("billing")
+                )
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     /**
      * Pure decision function (JVM unit-testable):
      * Prefer TYPE_APPLICATION_OVERLAY whenever SAW is granted so TYPE_ACCESSIBILITY_OVERLAY

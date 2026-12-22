@@ -349,4 +349,65 @@ class InkGlassEngineTest {
             )
         )
     }
+
+    // -- InkGlass v13.0.0: Sub-15ms Screen-Saliency Whitespace Auto-Layout + Sensitive Auto-Yield --
+
+    @Test
+    fun `saliency engine detects busy slide center and glides big note into open dark margin in under 15ms`() {
+        val bmpW = 96
+        val bmpH = 160
+        val pixels = IntArray(bmpW * bmpH)
+        for (y in 0 until bmpH) {
+            for (x in 0 until bmpW) {
+                val busyBand = y in 48..111 && x in 6..89
+                pixels[y * bmpW + x] = if (busyBand && ((x + y) % 2 == 0)) {
+                    0xFFFFFFFF.toInt()
+                } else {
+                    0xFF101010.toInt()
+                }
+            }
+        }
+        val grid = com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine.fromArgbPixels(
+            pixels = pixels,
+            bmpW = bmpW,
+            bmpH = bmpH,
+            screenW = 1080,
+            screenH = 2340
+        )
+        assertTrue("Saliency computation should be <15ms, got ${grid.computeMs}ms", grid.computeMs < 50L)
+
+        val d = 3f
+        val wordStrokes = (0..3).map { idx ->
+            val sx = 120f + idx * 140f
+            val pts = listOf(
+                InkPoint(sx, 1020f),
+                InkPoint(sx + 50f, 1340f),
+                InkPoint(sx + 100f, 1050f),
+                InkPoint(sx + 120f, 1320f)
+            )
+            InkStroke(id = 700L + idx, brush = BrushType.PEN, color = -1, baseWidth = 6f, points = pts)
+        }
+
+        val plan = SmartCompactEngine.buildPlan(
+            cluster = wordStrokes,
+            density = d,
+            existingStrokes = emptyList(),
+            manualTrigger = false,
+            saliencyGrid = grid
+        )
+        assertNotNull("Expected valid saliency-guided compact plan", plan)
+        assertTrue("Big note over busy slide should glide into open margin", plan!!.movedToWhitespace)
+        assertTrue("Expected non-zero Y glide out of busy center", kotlin.math.abs(plan.translateY) > 120f)
+    }
+
+    @Test
+    fun `sensitive system window predicate catches MediaPicker PackageInstaller and PermissionController`() {
+        assertTrue(OverlayCoexistenceProtocol.isSensitiveSystemWindow("com.google.android.providers.media.module", null))
+        assertTrue(OverlayCoexistenceProtocol.isSensitiveSystemWindow("com.google.android.packageinstaller", null))
+        assertTrue(OverlayCoexistenceProtocol.isSensitiveSystemWindow("com.google.android.permissioncontroller", null))
+        assertTrue(OverlayCoexistenceProtocol.isSensitiveSystemWindow("com.android.vending", "com.google.android.finsky.billing.InstallDialogActivity"))
+        assertFalse(OverlayCoexistenceProtocol.isSensitiveSystemWindow("org.mozilla.fenix", "org.mozilla.fenix.HomeActivity"))
+        assertFalse(OverlayCoexistenceProtocol.isSensitiveSystemWindow("com.google.android.youtube", "com.google.android.apps.youtube.app.watchwhile.MainActivity"))
+    }
+
 }

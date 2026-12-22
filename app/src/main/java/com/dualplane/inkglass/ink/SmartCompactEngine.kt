@@ -33,7 +33,14 @@ object SmartCompactEngine {
         val scale: Float,
         val pivotX: Float,
         val pivotY: Float,
-        val angleRad: Float
+        val angleRad: Float,
+        val translateX: Float = 0f,
+        val translateY: Float = 0f,
+        val movedToWhitespace: Boolean = false,
+        val targetLeft: Float = 0f,
+        val targetTop: Float = 0f,
+        val targetRight: Float = 0f,
+        val targetBottom: Float = 0f
     )
 
     private fun pointsBox(st: InkStroke): Box? {
@@ -106,7 +113,8 @@ object SmartCompactEngine {
         cluster: List<InkStroke>,
         density: Float,
         existingStrokes: List<InkStroke> = emptyList(),
-        manualTrigger: Boolean = false
+        manualTrigger: Boolean = false,
+        saliencyGrid: ScreenSaliencyLayoutEngine.OccupancyGrid? = null
     ): CompactPlan? {
         if (cluster.isEmpty()) return null
         val eligible = cluster.filter {
@@ -199,14 +207,63 @@ object SmartCompactEngine {
             }
         }
 
-        val after = transformStrokes(eligible, pivotX, pivotY, scale, angleRad)
+        // Compute post-scale bounding box first so Vision-Saliency can place the compacted note into clean whitespace
+        val scaledPreview = transformStrokes(eligible, pivotX, pivotY, scale, angleRad, 0f, 0f)
+        var sLeft = Float.MAX_VALUE
+        var sTop = Float.MAX_VALUE
+        var sRight = -Float.MAX_VALUE
+        var sBottom = -Float.MAX_VALUE
+        for (st in scaledPreview) {
+            val sb = pointsBox(st) ?: continue
+            sLeft = min(sLeft, sb.left)
+            sTop = min(sTop, sb.top)
+            sRight = max(sRight, sb.right)
+            sBottom = max(sBottom, sb.bottom)
+        }
+
+        var tx = 0f
+        var ty = 0f
+        var moved = false
+        if (saliencyGrid != null && sRight > sLeft && sBottom > sTop) {
+            val existingBoxes = existingStrokes.mapNotNull { st ->
+                pointsBox(st)?.let { floatArrayOf(it.left, it.top, it.right, it.bottom) }
+            }
+            val slot = ScreenSaliencyLayoutEngine.findBestSlot(
+                grid = saliencyGrid,
+                clusterLeft = sLeft,
+                clusterTop = sTop,
+                targetW = sRight - sLeft,
+                targetH = sBottom - sTop,
+                existingStrokeBoxes = existingBoxes,
+                density = density
+            )
+            if (slot.movedToWhitespace) {
+                tx = slot.dx
+                ty = slot.dy
+                moved = true
+            }
+        }
+
+        val after = if (moved) {
+            transformStrokes(eligible, pivotX, pivotY, scale, angleRad, tx, ty)
+        } else {
+            scaledPreview
+        }
+
         return CompactPlan(
             before = eligible,
             after = after,
             scale = scale,
             pivotX = pivotX,
             pivotY = pivotY,
-            angleRad = angleRad
+            angleRad = angleRad,
+            translateX = tx,
+            translateY = ty,
+            movedToWhitespace = moved,
+            targetLeft = sLeft + tx,
+            targetTop = sTop + ty,
+            targetRight = sRight + tx,
+            targetBottom = sBottom + ty
         )
     }
 
@@ -217,7 +274,9 @@ object SmartCompactEngine {
         val ease = 1f - inv * inv * inv
         val s = 1f + (plan.scale - 1f) * ease
         val a = plan.angleRad * ease
-        return transformStrokes(plan.before, plan.pivotX, plan.pivotY, s, a)
+        val tx = plan.translateX * ease
+        val ty = plan.translateY * ease
+        return transformStrokes(plan.before, plan.pivotX, plan.pivotY, s, a, tx, ty)
     }
 
     private fun transformStrokes(
@@ -225,7 +284,9 @@ object SmartCompactEngine {
         pivotX: Float,
         pivotY: Float,
         scale: Float,
-        angleRad: Float
+        angleRad: Float,
+        translateX: Float = 0f,
+        translateY: Float = 0f
     ): List<InkStroke> {
         val cosA = cos(angleRad)
         val sinA = sin(angleRad)
@@ -233,8 +294,8 @@ object SmartCompactEngine {
             val newPts = st.points.map { p ->
                 val dx = (p.x - pivotX) * scale
                 val dy = (p.y - pivotY) * scale
-                val rx = pivotX + dx * cosA - dy * sinA
-                val ry = pivotY + dx * sinA + dy * cosA
+                val rx = pivotX + dx * cosA - dy * sinA + translateX
+                val ry = pivotY + dx * sinA + dy * cosA + translateY
                 p.copy(x = rx, y = ry)
             }
             // Keep shrunk handwriting crisp and readable over dark video backgrounds

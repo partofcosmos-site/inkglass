@@ -106,7 +106,9 @@ class DualWindowOverlayHost(
     private var savedDockY = 0
     private lateinit var toolbarParams: WindowManager.LayoutParams
 
-    private var isAttached = false
+    var isAttached = false
+        private set
+    private var sensitiveYieldActive = false
     var isPassthrough = false
         private set
     private var passthroughBeforeHide: Boolean? = null
@@ -490,6 +492,9 @@ class DualWindowOverlayHost(
         }
         canvasView.onSelectionFeedback = { title, subtitle ->
             showStatusBanner(title, subtitle)
+        }
+        canvasView.screenSaliencyProvider = {
+            InkAccessibilityService.instance?.getCachedSaliencyGrid()
         }
         undoChip.isToolEnabled = false
         redoChip.isToolEnabled = false
@@ -1891,6 +1896,26 @@ class DualWindowOverlayHost(
             )
             canvasParams.blurBehindRadius = if (blurEnabled) blurPx else 0
             if (isAttached) wm.updateViewLayout(canvasContainer, canvasParams)
+        }
+    }
+
+    /**
+     * Temporarily hides all InkGlass overlay layers (View.GONE) when a sensitive system window
+     * (Media Picker, PackageInstaller, PermissionController, Play Protect) enters foreground so
+     * Android 17's tapjacking InputDispatcher never blocks taps, while preserving all strokes in memory.
+     */
+    fun setSensitiveYield(yielded: Boolean) {
+        if (!isAttached || sensitiveYieldActive == yielded) return
+        sensitiveYieldActive = yielded
+        handler.post {
+            if (!isAttached) return@post
+            val vis = if (yielded) View.GONE else View.VISIBLE
+            if (::canvasContainer.isInitialized) canvasContainer.visibility = vis
+            if (::toolbarView.isInitialized) toolbarView.visibility = vis
+            if (yielded) {
+                setPopoverVisible(false)
+                setPageManagerVisible(false)
+            }
         }
     }
 
