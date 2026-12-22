@@ -122,7 +122,12 @@ object PopUpLauncherOverlay {
                 return@post
             }
 
-            val hostCtx = if (useA11yWindow) InkAccessibilityService.instance!! else appCtx
+            val winType = OverlayCoexistenceProtocol.resolveCoexistentWindowType(appCtx, a11yAvailable = useA11yWindow)
+            val hostCtx = if (winType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && useA11yWindow) {
+                InkAccessibilityService.instance!!
+            } else {
+                appCtx
+            }
             val wm = hostCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val dp = hostCtx.resources.displayMetrics.density
             val bounds = wm.currentWindowMetrics.bounds
@@ -339,11 +344,7 @@ object PopUpLauncherOverlay {
             renderApps("")
             scrim.addView(card)
 
-            val winType = if (useA11yWindow) {
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-            } else {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            }
+            // winType resolved via OverlayCoexistenceProtocol above so Burble/HUDs stay on top
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,

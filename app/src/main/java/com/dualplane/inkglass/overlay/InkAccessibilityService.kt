@@ -51,6 +51,7 @@ class InkAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var host: DualWindowOverlayHost? = null
     private var stylusCapturedByToolbar = false
+    private var stylusYieldedToPeerOverlay = false
     private var lastForegroundPkg: String? = null
 
     // Simultaneous Vol Up + Vol Down quick chord state (<140ms window)
@@ -370,9 +371,13 @@ class InkAccessibilityService : AccessibilityService() {
         }
         runCatching { stopService(Intent(this, InkOverlayService::class.java)) }
         val stylusSplitCapable = Build.VERSION.SDK_INT >= 34 && hasHardwareStylus()
+        val coexistentType = OverlayCoexistenceProtocol.resolveCoexistentWindowType(
+            context = this,
+            a11yAvailable = true
+        )
         host = DualWindowOverlayHost(
             context = this,
-            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            windowType = coexistentType,
             stylusSplitCapable = stylusSplitCapable,
             onCompositeScreenshotRequest = { captureCompositeScreenshot() },
             onAiCaptureRequest = { onCaptured -> captureCompositeBitmapForAi(onCaptured) },
@@ -399,6 +404,7 @@ class InkAccessibilityService : AccessibilityService() {
         disengageVolDownEraser()
         updateStylusInterception(enableStylusSplit = false)
         stylusCapturedByToolbar = false
+        stylusYieldedToPeerOverlay = false
         host?.detach()
         host = null
         isOverlayVisible = false
@@ -443,11 +449,20 @@ class InkAccessibilityService : AccessibilityService() {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                stylusYieldedToPeerOverlay = OverlayCoexistenceProtocol.isPointInsidePeerOverlay(this, event.rawX, event.rawY)
+                if (stylusYieldedToPeerOverlay) {
+                    stylusCapturedByToolbar = false
+                    return
+                }
                 stylusCapturedByToolbar = h.isPointInsideToolbar(event.rawX, event.rawY)
                 if (stylusCapturedByToolbar) h.dispatchStylusToToolbar(event)
                 else h.canvasView.handleInkMotionEvent(event, localCoords = false)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (stylusYieldedToPeerOverlay) {
+                    stylusYieldedToPeerOverlay = false
+                    return
+                }
                 if (stylusCapturedByToolbar) {
                     h.dispatchStylusToToolbar(event)
                     stylusCapturedByToolbar = false
@@ -461,6 +476,7 @@ class InkAccessibilityService : AccessibilityService() {
                 }
             }
             else -> {
+                if (stylusYieldedToPeerOverlay) return
                 if (stylusCapturedByToolbar) h.dispatchStylusToToolbar(event)
                 else h.canvasView.handleInkMotionEvent(event, localCoords = false)
             }

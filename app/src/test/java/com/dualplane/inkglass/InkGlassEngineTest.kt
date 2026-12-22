@@ -13,6 +13,7 @@ import com.dualplane.inkglass.ink.StrokePoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -280,5 +281,72 @@ class InkGlassEngineTest {
             manualTrigger = true
         )
         assertNotNull("Manual long-press Fit should compact on demand", manualPlan)
+    }
+
+    @Test
+    fun overlayCoexistenceProtocol_keepsBurbleAndPeerHudsAboveInkGlass() {
+        // 1. When SYSTEM_ALERT_WINDOW is granted, InkGlass MUST use TYPE_APPLICATION_OVERLAY
+        //    even when InkAccessibilityService is bound, so TYPE_ACCESSIBILITY_OVERLAY peers
+        //    (Burble, DualPlaneRobinHUD) are guaranteed by SurfaceFlinger to stay above InkGlass.
+        assertEquals(
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            com.dualplane.inkglass.overlay.OverlayCoexistenceProtocol.resolveWindowType(
+                canDrawOverlays = true,
+                a11yAvailable = true
+            )
+        )
+        // 2. Fallback to TYPE_ACCESSIBILITY_OVERLAY only when SAW is unavailable.
+        assertEquals(
+            android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            com.dualplane.inkglass.overlay.OverlayCoexistenceProtocol.resolveWindowType(
+                canDrawOverlays = false,
+                a11yAvailable = true
+            )
+        )
+        // 3. Passthrough alpha stays strictly below Android's 0.80f untrusted-touch cap.
+        assertEquals(
+            0.78f,
+            com.dualplane.inkglass.overlay.OverlayCoexistenceProtocol.passthroughAlphaFor(
+                windowType = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                touchable = false
+            ),
+            0.001f
+        )
+        assertEquals(
+            1.0f,
+            com.dualplane.inkglass.overlay.OverlayCoexistenceProtocol.passthroughAlphaFor(
+                windowType = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                touchable = true
+            ),
+            0.001f
+        )
+        // 4. Peer floating overlay hit-test matches Burble bubble & ignores fullscreen spenpro/own pkg.
+        assertTrue(
+            com.dualplane.inkglass.overlay.OverlayCoexistenceProtocol.isPeerFloatingOverlayHit(
+                pkgName = "dev.silver.burble",
+                ownPkgName = "com.dualplane.inkglass",
+                left = 907, top = 414, right = 1080, bottom = 587,
+                screenW = 1080, screenH = 2340,
+                rawX = 950f, rawY = 480f, haloPx = 24f
+            )
+        )
+        assertFalse(
+            com.dualplane.inkglass.overlay.OverlayCoexistenceProtocol.isPeerFloatingOverlayHit(
+                pkgName = "xyz.inspoapps.spenpro",
+                ownPkgName = "com.dualplane.inkglass",
+                left = 0, top = 0, right = 2800, bottom = 1752,
+                screenW = 2800, screenH = 1752,
+                rawX = 500f, rawY = 500f, haloPx = 24f
+            )
+        )
+        assertFalse(
+            com.dualplane.inkglass.overlay.OverlayCoexistenceProtocol.isPeerFloatingOverlayHit(
+                pkgName = "com.dualplane.inkglass",
+                ownPkgName = "com.dualplane.inkglass",
+                left = 907, top = 414, right = 1080, bottom = 587,
+                screenW = 1080, screenH = 2340,
+                rawX = 950f, rawY = 480f, haloPx = 24f
+            )
+        )
     }
 }

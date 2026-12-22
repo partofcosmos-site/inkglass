@@ -58,17 +58,22 @@ class DualWindowOverlayHost(
     private val targetDisplayId: Int = -1
 ) {
     private val uiContext: Context = runCatching {
-        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val baseCtx = if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+            context.applicationContext
+        } else {
+            context
+        }
+        val dm = baseCtx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         val display = dm?.getDisplay(if (targetDisplayId >= 0) targetDisplayId else Display.DEFAULT_DISPLAY)
         if (display != null) {
             if (Build.VERSION.SDK_INT >= 31) {
-                runCatching { context.createWindowContext(display, windowType, null) }
-                    .getOrElse { context.createDisplayContext(display) }
+                runCatching { baseCtx.createWindowContext(display, windowType, null) }
+                    .getOrElse { baseCtx.createDisplayContext(display) }
             } else {
-                context.createDisplayContext(display)
+                baseCtx.createDisplayContext(display)
             }
         } else {
-            context
+            baseCtx
         }
     }.getOrElse { context }
 
@@ -544,11 +549,7 @@ class DualWindowOverlayHost(
         isPassthrough = !touchable
         val blurEnabled = Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
         canvasParams.flags = rebuildCanvasFlags(touchable = touchable, blurActive = frostedLevel > 0 && blurEnabled)
-        canvasParams.alpha = if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY && !touchable) {
-            0.78f
-        } else {
-            1.0f
-        }
+        canvasParams.alpha = OverlayCoexistenceProtocol.passthroughAlphaFor(windowType, touchable)
         wm.updateViewLayout(canvasContainer, canvasParams)
         syncModePill()
         onPassthroughModeChanged?.invoke(isPassthrough, isGlassPad)
@@ -907,6 +908,7 @@ class DualWindowOverlayHost(
             gravity = Gravity.TOP or Gravity.START
             x = if (glassPad) (metrics.width() - w) / 2 else 0
             y = if (glassPad) (metrics.height() - h) / 2 else 0
+            alpha = OverlayCoexistenceProtocol.passthroughAlphaFor(windowType, touchable = !passthrough)
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
     }
@@ -1826,6 +1828,7 @@ class DualWindowOverlayHost(
         canvasParams.x = updated.x
         canvasParams.y = updated.y
         canvasParams.flags = updated.flags
+        canvasParams.alpha = updated.alpha
         wm.updateViewLayout(canvasContainer, canvasParams)
         padChip.icon = if (isGlassPad) IconChipView.IconType.GLASS_PAD else IconChipView.IconType.FULL_SCREEN
         padChip.isToolActive = isGlassPad
