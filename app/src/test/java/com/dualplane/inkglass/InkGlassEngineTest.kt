@@ -383,10 +383,10 @@ class InkGlassEngineTest {
         val wordStrokes = (0..3).map { idx ->
             val sx = 120f + idx * 140f
             val pts = listOf(
-                StrokePoint(sx, 1020f),
-                StrokePoint(sx + 50f, 1340f),
-                StrokePoint(sx + 100f, 1050f),
-                StrokePoint(sx + 120f, 1320f)
+                StrokePoint(sx, 1020f, 0.7f, 1_000_000L),
+                StrokePoint(sx + 50f, 1340f, 0.7f, 2_000_000L),
+                StrokePoint(sx + 100f, 1050f, 0.7f, 3_000_000L),
+                StrokePoint(sx + 120f, 1320f, 0.7f, 4_000_000L)
             )
             InkStroke(id = 700L + idx, brush = BrushType.PEN, color = -1, baseWidth = 6f, points = pts)
         }
