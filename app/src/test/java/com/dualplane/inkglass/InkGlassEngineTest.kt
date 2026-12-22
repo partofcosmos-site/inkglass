@@ -9,7 +9,10 @@ import com.dualplane.inkglass.ink.LiquidInkBuilder
 import com.dualplane.inkglass.ink.OneEuroFilter
 import com.dualplane.inkglass.ink.ShapeSnapper
 import com.dualplane.inkglass.ink.SnappedGeometry
+import com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine
+import com.dualplane.inkglass.ink.SmartCompactEngine
 import com.dualplane.inkglass.ink.StrokePoint
+import com.dualplane.inkglass.overlay.OverlayCoexistenceProtocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -367,7 +370,7 @@ class InkGlassEngineTest {
                 }
             }
         }
-        val grid = com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine.fromArgbPixels(
+        val grid = ScreenSaliencyLayoutEngine.fromArgbPixels(
             pixels = pixels,
             bmpW = bmpW,
             bmpH = bmpH,
@@ -380,10 +383,10 @@ class InkGlassEngineTest {
         val wordStrokes = (0..3).map { idx ->
             val sx = 120f + idx * 140f
             val pts = listOf(
-                InkPoint(sx, 1020f),
-                InkPoint(sx + 50f, 1340f),
-                InkPoint(sx + 100f, 1050f),
-                InkPoint(sx + 120f, 1320f)
+                StrokePoint(sx, 1020f),
+                StrokePoint(sx + 50f, 1340f),
+                StrokePoint(sx + 100f, 1050f),
+                StrokePoint(sx + 120f, 1320f)
             )
             InkStroke(id = 700L + idx, brush = BrushType.PEN, color = -1, baseWidth = 6f, points = pts)
         }
