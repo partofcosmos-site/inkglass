@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -58,18 +59,79 @@ class InkAccessibilityService : AccessibilityService() {
     @Volatile private var saliencyCaptureInFlight: Boolean = false
     private val saliencyExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    // Simultaneous Vol Up + Vol Down Dual-Action Chord:
-    //   - Quick tap (<420ms)  -> toggle InkGlass overlay
-    //   - Hold (>=420ms)      -> fire God-Tier Native Circle to Search (zero misfire!)
-    private var volUpDownMs = 0L
-    private var volDownDownMs = 0L
-    private var chordConsumed = false
-    private var chordHoldFired = false
+    // Simultaneous Vol Up + Vol Down Dual-Action Chord (v13.3.0 self-healing state machine):
+    //   - Quick press (<700ms) -> toggle InkGlass overlay (instant on ACTION_DOWN if CTS hold is off)
+    //   - Hold (>=700ms)       -> fire God-Tier Native Circle to Search (well below Android's 3s shortcut)
     private var chordHoldRunnable: Runnable? = null
-    private var pendingReplayKey = 0
     private var pendingReplayRunnable: Runnable? = null
-    private var volDownEraserArmed = false
     private var volDownArmRunnable: Runnable? = null
+    private val volumeChord: VolumeChordStateMachine = VolumeChordStateMachine(object : VolumeChordStateMachine.Callbacks {
+        override fun scheduleReplay(keyCode: Int, delayMs: Long) {
+            cancelPendingReplay()
+            val r = Runnable { volumeChord.onReplayTimeout(keyCode) }
+            pendingReplayRunnable = r
+            mainHandler.postDelayed(r, delayMs)
+        }
+
+        override fun cancelPendingReplay() {
+            pendingReplayRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingReplayRunnable = null
+        }
+
+        override fun replayVolumeStep(keyCode: Int) {
+            this@InkAccessibilityService.replayVolumeStep(keyCode)
+        }
+
+        override fun scheduleChordHoldCts(delayMs: Long) {
+            cancelChordHoldCts()
+            val r = Runnable {
+                chordHoldRunnable = null
+                volumeChord.onChordHoldCtsTimeout()
+            }
+            chordHoldRunnable = r
+            mainHandler.postDelayed(r, delayMs)
+        }
+
+        override fun cancelChordHoldCts() {
+            chordHoldRunnable?.let { mainHandler.removeCallbacks(it) }
+            chordHoldRunnable = null
+        }
+
+        override fun scheduleVolDownEraserArm(delayMs: Long) {
+            cancelVolDownEraserArm()
+            val r = Runnable {
+                volDownArmRunnable = null
+                volumeChord.onVolDownEraserArmTimeout(overlayVisible = isOverlayVisible && host != null)
+            }
+            volDownArmRunnable = r
+            mainHandler.postDelayed(r, delayMs)
+        }
+
+        override fun cancelVolDownEraserArm() {
+            volDownArmRunnable?.let { mainHandler.removeCallbacks(it) }
+            volDownArmRunnable = null
+        }
+
+        override fun engageVolDownEraser() {
+            mainHandler.post { host?.setHardwareEraserHeld(true) }
+        }
+
+        override fun disengageVolDownEraser() {
+            mainHandler.post { host?.setHardwareEraserHeld(false) }
+        }
+
+        override fun toggleInkGlassOverlay() {
+            mainHandler.post { toggleOverlay(glassPad = false) }
+        }
+
+        override fun launchCircleToSearch() {
+            CircleToSearchTrigger.launch(this@InkAccessibilityService, delayMs = 0L, withHaptic = true)
+        }
+
+        override fun onDebugEvent(event: String) {
+            Log.i("InkGlassChord", event)
+        }
+    })
 
     // Optional 16x16dp invisible stylus hover-wake corner
     private var hoverCornerView: View? = null
@@ -204,155 +266,23 @@ class InkAccessibilityService : AccessibilityService() {
         }
 
         val now = SystemClock.uptimeMillis()
-        when (event.action) {
-            KeyEvent.ACTION_DOWN -> {
-                if (chordConsumed) {
-                    // Suppress key repeats while holding Vol Up + Vol Down chord for Circle to Search
-                    return true
-                }
-                if (code == KeyEvent.KEYCODE_VOLUME_DOWN && volDownEraserArmed) {
-                    return true
-                }
-                if (event.repeatCount > 0) {
-                    // If overlay is visible and Volume Down is held, engage hardware barrel-button eraser!
-                    if (code == KeyEvent.KEYCODE_VOLUME_DOWN && isOverlayVisible && host != null) {
-                        cancelPendingReplay()
-                        engageVolDownEraser()
-                        return true
-                    }
-                    // Long-hold Volume Up or overlay hidden: normal volume adjust
-                    cancelPendingReplay()
-                    replayVolumeStep(code)
-                    return true
-                }
-                if (code == KeyEvent.KEYCODE_VOLUME_UP) volUpDownMs = now else volDownDownMs = now
-                val otherMs = if (code == KeyEvent.KEYCODE_VOLUME_UP) volDownDownMs else volUpDownMs
-                if (otherMs > 0L && kotlin.math.abs(now - otherMs) <= VOL_CHORD_WINDOW_MS) {
-                    chordConsumed = true
-                    chordHoldFired = false
-                    cancelPendingReplay()
-                    disengageVolDownEraser()
-                    scheduleChordHoldCts()
-                    return true
-                }
-                chordConsumed = false
-                // Phone-first Barrel Button Eraser: while overlay is visible, holding Vol Down switches to Eraser
-                if (code == KeyEvent.KEYCODE_VOLUME_DOWN && isOverlayVisible && host != null) {
-                    if (host?.canvasView?.isActivelyTouching == true) {
-                        engageVolDownEraser()
-                    } else {
-                        scheduleVolDownEraserArm()
-                    }
-                    return true
-                }
-                // Wait briefly (145ms) for the second key; if not pressed, replay normal volume step cleanly
-                scheduleReplay(code)
-                return true
-            }
-            KeyEvent.ACTION_UP -> {
-                if (code == KeyEvent.KEYCODE_VOLUME_UP) volUpDownMs = 0L else volDownDownMs = 0L
-                if (chordConsumed) {
-                    cancelChordHoldCts()
-                    if (!chordHoldFired) {
-                        chordHoldFired = true
-                        mainHandler.post { toggleOverlay(glassPad = false) }
-                    }
-                    if (volUpDownMs == 0L && volDownDownMs == 0L) {
-                        chordConsumed = false
-                        chordHoldFired = false
-                    }
-                    return true
-                }
-                if (code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                    if (volDownEraserArmed) {
-                        disengageVolDownEraser()
-                        return true
-                    }
-                    if (volDownArmRunnable != null) {
-                        cancelVolDownEraserArm()
-                        // Quick tap -> normal volume down step
-                        replayVolumeStep(code)
-                        return true
-                    }
-                }
-                if (pendingReplayKey == code) {
-                    cancelPendingReplay()
-                    replayVolumeStep(code)
-                }
-                return true
-            }
+        return when (event.action) {
+            KeyEvent.ACTION_DOWN -> volumeChord.onKeyDown(
+                keyCode = code,
+                nowMs = now,
+                repeatCount = event.repeatCount,
+                overlayVisible = isOverlayVisible && host != null,
+                isActivelyTouchingCanvas = host?.canvasView?.isActivelyTouching == true,
+                ctsHoldEnabled = InkSettings.isVolChordCtsHoldEnabled(this)
+            )
+            KeyEvent.ACTION_UP -> volumeChord.onKeyUp(
+                keyCode = code,
+                nowMs = now,
+                isCanceled = (event.flags and KeyEvent.FLAG_CANCELED) != 0
+            )
+            else -> super.onKeyEvent(event)
         }
-        return super.onKeyEvent(event)
     }
-
-    private fun scheduleReplay(keyCode: Int) {
-        cancelPendingReplay()
-        pendingReplayKey = keyCode
-        val r = Runnable {
-            if (!chordConsumed && pendingReplayKey == keyCode) {
-                pendingReplayKey = 0
-                replayVolumeStep(keyCode)
-            }
-        }
-        pendingReplayRunnable = r
-        mainHandler.postDelayed(r, VOL_CHORD_WINDOW_MS + 10L)
-    }
-
-    private fun cancelPendingReplay() {
-        pendingReplayRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingReplayRunnable = null
-        pendingReplayKey = 0
-    }
-
-    private fun scheduleChordHoldCts() {
-        cancelChordHoldCts()
-        val r = Runnable {
-            chordHoldRunnable = null
-            if (chordConsumed && !chordHoldFired && volUpDownMs > 0L && volDownDownMs > 0L) {
-                chordHoldFired = true
-                CircleToSearchTrigger.launch(this@InkAccessibilityService, delayMs = 0L, withHaptic = true)
-            }
-        }
-        chordHoldRunnable = r
-        mainHandler.postDelayed(r, VOL_CHORD_HOLD_CTS_MS)
-    }
-
-    private fun cancelChordHoldCts() {
-        chordHoldRunnable?.let { mainHandler.removeCallbacks(it) }
-        chordHoldRunnable = null
-    }
-
-    private fun scheduleVolDownEraserArm() {
-        cancelVolDownEraserArm()
-        val r = Runnable {
-            volDownArmRunnable = null
-            if (!chordConsumed && volDownDownMs > 0L && isOverlayVisible && host != null) {
-                engageVolDownEraser()
-            }
-        }
-        volDownArmRunnable = r
-        mainHandler.postDelayed(r, 155L)
-    }
-
-    private fun cancelVolDownEraserArm() {
-        volDownArmRunnable?.let { mainHandler.removeCallbacks(it) }
-        volDownArmRunnable = null
-    }
-
-    private fun engageVolDownEraser() {
-        cancelVolDownEraserArm()
-        if (volDownEraserArmed) return
-        volDownEraserArmed = true
-        mainHandler.post { host?.setHardwareEraserHeld(true) }
-    }
-
-    private fun disengageVolDownEraser() {
-        cancelVolDownEraserArm()
-        if (!volDownEraserArmed) return
-        volDownEraserArmed = false
-        mainHandler.post { host?.setHardwareEraserHeld(false) }
-    }
-
     private fun performUnderlyingScroll(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
         val h = host ?: return
         val canGesture = (serviceInfo?.capabilities ?: 0) and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0
@@ -531,7 +461,7 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     fun hideOverlay() {
-        disengageVolDownEraser()
+        volumeChord.onOverlayHidden()
         updateStylusInterception(enableStylusSplit = false)
         stylusCapturedByToolbar = false
         stylusYieldedToPeerOverlay = false
@@ -690,7 +620,7 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     private fun cleanupTriggers() {
-        cancelPendingReplay()
+        volumeChord.resetAll()
         if (spenReceiverRegistered) {
             runCatching { unregisterReceiver(spenReceiver) }
             spenReceiverRegistered = false
@@ -722,8 +652,8 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val VOL_CHORD_HOLD_CTS_MS = 320L
-        private const val VOL_CHORD_WINDOW_MS = 280L
+        private const val VOL_CHORD_HOLD_CTS_MS = VolumeChordStateMachine.VOL_CHORD_HOLD_CTS_MS
+        private const val VOL_CHORD_WINDOW_MS = VolumeChordStateMachine.VOL_CHORD_WINDOW_MS
 
         @Volatile var isRunning: Boolean = false
         @Volatile var isOverlayVisible: Boolean = false

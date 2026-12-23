@@ -11,6 +11,7 @@ object InkSettings {
     private const val PREFS = "inkglass_v6_prefs"
 
     private const val KEY_VOL_CHORD = "vol_chord_enabled"
+    private const val KEY_VOL_CHORD_CTS_HOLD = "vol_chord_cts_hold_enabled"
     private const val KEY_SPEN_DETACH = "spen_detach_enabled"
     private const val KEY_STYLUS_HOVER_WAKE = "stylus_hover_wake_enabled"
     private const val KEY_AI_WORKER_URL = "ai_worker_url"
@@ -31,6 +32,13 @@ object InkSettings {
 
     fun setVolChordEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_VOL_CHORD, enabled).apply()
+    }
+
+    fun isVolChordCtsHoldEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_VOL_CHORD_CTS_HOLD, true)
+
+    fun setVolChordCtsHoldEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_VOL_CHORD_CTS_HOLD, enabled).apply()
     }
 
     fun isSpenDetachEnabled(context: Context): Boolean =
