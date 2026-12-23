@@ -9,7 +9,8 @@ import android.service.quicksettings.TileService
 
 /**
  * Dedicated Quick Settings Tile ("Circle to Search") for 1-tap zero-misfire activation.
- * Collapses the notification shade first so Google Circle to Search captures the underlying app cleanly.
+ * Waits 480ms after dismissing One UI 8.5/9.0 Quick Panel so Google captures the clean
+ * underlying app instead of the collapsing shade.
  */
 class CircleToSearchTileService : TileService() {
 
@@ -17,7 +18,7 @@ class CircleToSearchTileService : TileService() {
         super.onStartListening()
         qsTile?.apply {
             state = Tile.STATE_INACTIVE
-            subtitle = "God-Tier CTS"
+            subtitle = "Tap to circle"
             updateTile()
         }
     }
@@ -30,10 +31,11 @@ class CircleToSearchTileService : TileService() {
                 runCatching {
                     a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
                 }
-                CircleToSearchTrigger.launch(applicationContext, delayMs = 240L, withHaptic = true)
+                CircleToSearchTrigger.launch(applicationContext, delayMs = 480L, withHaptic = true)
             } else {
                 val intent = Intent(this, CircleToSearchLaunchActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(CircleToSearchLaunchActivity.EXTRA_DELAY_MS, 480L)
                 }
                 if (Build.VERSION.SDK_INT >= 34) {
                     val pi = PendingIntent.getActivity(

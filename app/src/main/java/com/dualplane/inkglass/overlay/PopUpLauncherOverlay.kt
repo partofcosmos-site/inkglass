@@ -288,7 +288,7 @@ object PopUpLauncherOverlay {
                 }
                 setOnClickListener {
                     dismiss()
-                    mainHandler.postDelayed({ triggerCircleToSearch(appCtx) }, 140L)
+                    mainHandler.postDelayed({ triggerCircleToSearch(appCtx) }, 220L)
                 }
             }
             header.addView(ctsBtn)

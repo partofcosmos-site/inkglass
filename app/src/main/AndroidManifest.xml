@@ -93,7 +93,7 @@
             android:name=".CircleToSearchLauncherAlias"
             android:targetActivity=".overlay.CircleToSearchLaunchActivity"
             android:exported="true"
-            android:icon="@drawable/ic_tile_ink"
+            android:icon="@drawable/ic_circle_to_search"
             android:label="Circle to Search">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -109,7 +109,7 @@
         <service
             android:name=".overlay.CircleToSearchTileService"
             android:exported="true"
-            android:icon="@drawable/ic_tile_ink"
+            android:icon="@drawable/ic_circle_to_search"
             android:label="Circle to Search"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

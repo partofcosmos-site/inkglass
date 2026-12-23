@@ -17,24 +17,20 @@ import android.widget.Toast
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 /**
- * God-Tier Native Circle to Search Trigger Engine (InkGlass v13.1.0).
+ * Native Circle to Search Trigger Engine (InkGlass v13.2.0).
  *
- * Fires real Google Circle to Search directly over ANY foreground app without needing
+ * Fires Google Circle to Search directly over ANY foreground app without needing
  * the accidental bottom nav-bar long-press gesture:
  *   - Tier 1 (Primary): MiCTS IVoiceInteractionManagerService.showSessionFromSession
- *     with omni.entry_point=1 (synchronous boolean return; works on Android 12-17 without
- *     privileged ACCESS_CONTEXTUAL_SEARCH permission).
+ *     with omni.entry_point=1 across flags (7, 5, 3, 1) and attribution tags.
  *   - Tier 2 (Privileged): Android 15-17 ContextualSearchManager.startContextualSearch(1)
- *     guarded strictly by ACCESS_CONTEXTUAL_SEARCH permission check (since IContextualSearchManager
- *     is oneway and would otherwise drop silently on SecurityException).
+ *     guarded strictly by ACCESS_CONTEXTUAL_SEARCH permission check.
  *   - Tier 3 (Fallback): ACTION_ASSIST + omni.entry_point=1.
- *
- * Automatically hides InkGlass overlay for 65ms if currently visible so Google captures
- * the clean underlying screen rather than InkGlass chrome.
  */
 object CircleToSearchTrigger {
 
     private const val TAG = "InkCTS"
+    const val ACTION_TRIGGER_CTS = "com.dualplane.inkglass.ACTION_TRIGGER_CTS"
     private const val PERM_ACCESS_CONTEXTUAL_SEARCH = "android.permission.ACCESS_CONTEXTUAL_SEARCH"
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var hiddenApiUnlocked = false
@@ -86,7 +82,8 @@ object CircleToSearchTrigger {
         val appCtx = context.applicationContext
         if (withHaptic) performTriggerHaptic(appCtx)
 
-        if (PopUpLauncherOverlay.isShowing()) {
+        val hadPopup = PopUpLauncherOverlay.isShowing()
+        if (hadPopup) {
             PopUpLauncherOverlay.dismiss()
         }
 
@@ -95,7 +92,12 @@ object CircleToSearchTrigger {
         if (hadOverlay) {
             mainHandler.post { a11y?.hideOverlay() }
         }
-        val effectiveDelay = maxOf(delayMs, if (hadOverlay) 65L else 0L)
+        val minClearDelay = when {
+            hadPopup -> 180L
+            hadOverlay -> 90L
+            else -> 0L
+        }
+        val effectiveDelay = maxOf(delayMs, minClearDelay)
 
         if (effectiveDelay > 0L) {
             mainHandler.postDelayed({ launchImmediate(appCtx) }, effectiveDelay)
@@ -105,6 +107,7 @@ object CircleToSearchTrigger {
     }
 
     fun launchImmediate(context: Context): Tier {
+        val t0 = SystemClock.elapsedRealtime()
         val appCtx = context.applicationContext
         ensureHiddenApiUnlocked()
 
@@ -123,7 +126,8 @@ object CircleToSearchTrigger {
                 putLong("invocation_time_ms", SystemClock.elapsedRealtime())
                 putBoolean("omni.is_triggered_from_gesture", true)
             }
-            val attrTag = if (Build.VERSION.SDK_INT >= 30) appCtx.attributionTag else null
+            val appAttrTag = if (Build.VERSION.SDK_INT >= 30) appCtx.attributionTag else null
+            val attrTags = listOfNotNull("inkglass_cts", appAttrTag).distinct() + listOf<String?>(null)
             val showMethod4 = vims.javaClass.methods.firstOrNull {
                 it.name == "showSessionFromSession" && it.parameterTypes.size == 4
             }
@@ -131,21 +135,33 @@ object CircleToSearchTrigger {
                 it.name == "showSessionFromSession" && it.parameterTypes.size == 3
             }
 
-            // Try flags=7 (SHOW_WITH_ASSIST | SHOW_WITH_SCREENSHOT | SHOW_SOURCE_ASSIST_GESTURE), then 5
-            for (flags in intArrayOf(7, 5)) {
-                val ok = runCatching {
-                    val res = when {
-                        showMethod4 != null -> showMethod4.invoke(vims, null, args, flags, attrTag)
-                        showMethod3 != null -> showMethod3.invoke(vims, null, args, flags)
-                        else -> false
+            for (flags in intArrayOf(7, 5, 3, 1)) {
+                if (showMethod4 != null) {
+                    for (tag in attrTags) {
+                        val ok = runCatching {
+                            val res = showMethod4.invoke(vims, null, args, flags, tag)
+                            (res as? Boolean) ?: true
+                        }.onFailure {
+                            Log.w(TAG, "Tier 1 flags=$flags tag=$tag failed: ${it.javaClass.simpleName}: ${it.cause?.message ?: it.message}")
+                        }.getOrDefault(false)
+                        if (ok) {
+                            val dt = SystemClock.elapsedRealtime() - t0
+                            Log.i(TAG, "CTS fired via Tier 1 (VIMS sdk=${Build.VERSION.SDK_INT} flags=$flags tag=$tag dt=${dt}ms)")
+                            return@runCatching true
+                        }
                     }
-                    (res as? Boolean) ?: true
-                }.onFailure {
-                    Log.w(TAG, "Tier 1 flags=$flags failed: ${it.javaClass.simpleName}: ${it.cause?.message ?: it.message}")
-                }.getOrDefault(false)
-                if (ok) {
-                    Log.i(TAG, "CTS fired via Tier 1 (IVoiceInteractionManagerService flags=$flags)")
-                    return@runCatching true
+                } else if (showMethod3 != null) {
+                    val ok = runCatching {
+                        val res = showMethod3.invoke(vims, null, args, flags)
+                        (res as? Boolean) ?: true
+                    }.onFailure {
+                        Log.w(TAG, "Tier 1(3-arg) flags=$flags failed: ${it.javaClass.simpleName}: ${it.cause?.message ?: it.message}")
+                    }.getOrDefault(false)
+                    if (ok) {
+                        val dt = SystemClock.elapsedRealtime() - t0
+                        Log.i(TAG, "CTS fired via Tier 1 (VIMS-3 sdk=${Build.VERSION.SDK_INT} flags=$flags dt=${dt}ms)")
+                        return@runCatching true
+                    }
                 }
             }
             false

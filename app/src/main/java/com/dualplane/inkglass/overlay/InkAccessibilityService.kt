@@ -91,6 +91,18 @@ class InkAccessibilityService : AccessibilityService() {
     }
     private var spenReceiverRegistered = false
 
+    private val ctsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != CircleToSearchTrigger.ACTION_TRIGGER_CTS) return
+            val delayMs = intent.getLongExtra(CircleToSearchLaunchActivity.EXTRA_DELAY_MS, 0L).coerceIn(0L, 1200L)
+            val withHaptic = intent.getBooleanExtra("with_haptic", true)
+            mainHandler.post {
+                CircleToSearchTrigger.launch(applicationContext, delayMs = delayMs, withHaptic = withHaptic)
+            }
+        }
+    }
+    private var ctsReceiverRegistered = false
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         if (Build.VERSION.SDK_INT >= 34) {
@@ -104,6 +116,7 @@ class InkAccessibilityService : AccessibilityService() {
             }
         }
         registerSpenReceiver()
+        registerCtsReceiver()
         syncStylusHoverCorner()
         instance = this
         isRunning = true
@@ -122,6 +135,20 @@ class InkAccessibilityService : AccessibilityService() {
                 registerReceiver(spenReceiver, filter)
             }
             spenReceiverRegistered = true
+        }
+    }
+
+    private fun registerCtsReceiver() {
+        if (ctsReceiverRegistered) return
+        val filter = IntentFilter(CircleToSearchTrigger.ACTION_TRIGGER_CTS)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(ctsReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(ctsReceiver, filter)
+            }
+            ctsReceiverRegistered = true
         }
     }
 
@@ -668,6 +695,10 @@ class InkAccessibilityService : AccessibilityService() {
             runCatching { unregisterReceiver(spenReceiver) }
             spenReceiverRegistered = false
         }
+        if (ctsReceiverRegistered) {
+            runCatching { unregisterReceiver(ctsReceiver) }
+            ctsReceiverRegistered = false
+        }
         hoverCornerView?.let { v ->
             val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             runCatching { wm?.removeViewImmediate(v) }
@@ -691,8 +722,8 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val VOL_CHORD_HOLD_CTS_MS = 420L
-        private const val VOL_CHORD_WINDOW_MS = 140L
+        private const val VOL_CHORD_HOLD_CTS_MS = 320L
+        private const val VOL_CHORD_WINDOW_MS = 280L
 
         @Volatile var isRunning: Boolean = false
         @Volatile var isOverlayVisible: Boolean = false
