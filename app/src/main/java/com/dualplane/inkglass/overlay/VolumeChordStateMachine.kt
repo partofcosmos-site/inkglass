@@ -5,11 +5,13 @@ import kotlin.math.abs
 /**
  * Pure-Kotlin state machine for InkGlass Volume Up + Volume Down hardware triggers.
  *
- * Design invariants (v13.3.0):
+ * Design invariants (v13.4.1):
  * 1. Quick simultaneous press (gap <= 180ms, held < 700ms) ALWAYS toggles InkGlass cleanly.
  * 2. When CTS hold is disabled, simultaneous press toggles InkGlass IMMEDIATELY on ACTION_DOWN (0ms release delay).
- * 3. When CTS hold is enabled, deliberate hold (>= 700ms) fires Circle to Search without hijacking normal InkGlass taps,
- *    and stays well below Android's 3000ms system Accessibility Shortcut.
+ * 3. When CTS hold is enabled:
+ *    - Simultaneous press (gap <= 180ms) held >= 700ms fires Circle to Search without hijacking normal InkGlass taps.
+ *    - Late-overlap hold (key 1 still held when key 2 lands within 180..650ms ? common on Samsung's single-piece
+ *      seesaw volume rocker) promotes cleanly into a CTS hold and fires Circle to Search after 450ms of overlap.
  * 4. Vol Down barrel-button eraser arms at 210ms (> 180ms chord window), so pressing Vol Down slightly before Vol Up
  *    while the overlay is visible closes InkGlass instead of getting hijacked by the eraser.
  * 5. Self-healing stale-state guard (3500ms) + FLAG_CANCELED handling ensure a dropped ACTION_UP (e.g. from screen-off,
@@ -18,7 +20,9 @@ import kotlin.math.abs
 class VolumeChordStateMachine(
     private val callbacks: Callbacks,
     private val chordWindowMs: Long = VOL_CHORD_WINDOW_MS,
+    private val chordOverlapWindowMs: Long = VOL_CHORD_OVERLAP_WINDOW_MS,
     private val chordHoldCtsMs: Long = VOL_CHORD_HOLD_CTS_MS,
+    private val chordLateHoldCtsMs: Long = VOL_CHORD_LATE_HOLD_CTS_MS,
     private val eraserArmMs: Long = VOL_DOWN_ERASER_ARM_MS,
     private val staleResetMs: Long = VOL_CHORD_STALE_RESET_MS
 ) {
@@ -49,6 +53,8 @@ class VolumeChordStateMachine(
     var chordConsumed: Boolean = false
         private set
     var chordHoldFired: Boolean = false
+        private set
+    var lateOverlapChord: Boolean = false
         private set
     var pendingReplayKey: Int = 0
         private set
@@ -102,9 +108,11 @@ class VolumeChordStateMachine(
 
         if (keyCode == KEY_VOL_UP) volUpDownMs = nowMs else volDownDownMs = nowMs
         val otherMs = if (keyCode == KEY_VOL_UP) volDownDownMs else volUpDownMs
+        val deltaMs = if (otherMs > 0L) abs(nowMs - otherMs) else -1L
 
-        if (otherMs > 0L && abs(nowMs - otherMs) <= chordWindowMs) {
+        if (otherMs > 0L && deltaMs <= chordWindowMs) {
             chordConsumed = true
+            lateOverlapChord = false
             chordStartMs = nowMs
             cancelReplayInternal()
             disengageEraserInternal()
@@ -116,13 +124,29 @@ class VolumeChordStateMachine(
                 callbacks.toggleInkGlassOverlay()
             } else {
                 chordHoldFired = false
-                callbacks.onDebugEvent("chord_armed_dual_action")
+                callbacks.onDebugEvent("chord_armed_dual_action:${deltaMs}ms")
                 callbacks.scheduleChordHoldCts(chordHoldCtsMs)
             }
             return true
         }
 
+        // Late-overlap chord promotion: if the first volume key is STILL held down when the second
+        // key lands within 180..650ms (very common on Samsung's single-piece seesaw volume rocker),
+        // promote cleanly to a Circle to Search hold instead of silently ignoring the chord.
+        if (otherMs > 0L && deltaMs <= chordOverlapWindowMs && ctsHoldEnabled) {
+            chordConsumed = true
+            lateOverlapChord = true
+            chordHoldFired = false
+            chordStartMs = nowMs
+            cancelReplayInternal()
+            disengageEraserInternal()
+            callbacks.onDebugEvent("chord_armed_late_overlap:${deltaMs}ms")
+            callbacks.scheduleChordHoldCts(chordLateHoldCtsMs)
+            return true
+        }
+
         chordConsumed = false
+        lateOverlapChord = false
         chordStartMs = 0L
 
         // Phone-first Barrel Button Eraser: while overlay is visible, holding Vol Down switches to Eraser.
@@ -155,16 +179,25 @@ class VolumeChordStateMachine(
             callbacks.cancelChordHoldCts()
             if (!chordHoldFired) {
                 chordHoldFired = true
-                callbacks.onDebugEvent(
-                    if (isCanceled) "chord_release_canceled_toggle_inkglass" else "chord_quick_toggle_inkglass"
-                )
-                callbacks.toggleInkGlassOverlay()
+                if (lateOverlapChord) {
+                    callbacks.onDebugEvent(
+                        if (isCanceled) "chord_late_canceled:${nowMs - chordStartMs}ms"
+                        else "chord_late_early_release:${nowMs - chordStartMs}ms"
+                    )
+                } else {
+                    callbacks.onDebugEvent(
+                        if (isCanceled) "chord_release_canceled_toggle_inkglass:${nowMs - chordStartMs}ms"
+                        else "chord_quick_toggle_inkglass:${nowMs - chordStartMs}ms"
+                    )
+                    callbacks.toggleInkGlassOverlay()
+                }
             }
             if (isCanceled || (volUpDownMs == 0L && volDownDownMs == 0L)) {
                 volUpDownMs = 0L
                 volDownDownMs = 0L
                 chordConsumed = false
                 chordHoldFired = false
+                lateOverlapChord = false
                 chordStartMs = 0L
             }
             return true
@@ -204,7 +237,7 @@ class VolumeChordStateMachine(
     fun onChordHoldCtsTimeout() {
         if (chordConsumed && !chordHoldFired && volUpDownMs > 0L && volDownDownMs > 0L) {
             chordHoldFired = true
-            callbacks.onDebugEvent("chord_hold_fire_cts")
+            callbacks.onDebugEvent(if (lateOverlapChord) "chord_late_hold_fire_cts" else "chord_hold_fire_cts")
             callbacks.launchCircleToSearch()
         }
     }
@@ -229,6 +262,7 @@ class VolumeChordStateMachine(
         chordStartMs = 0L
         chordConsumed = false
         chordHoldFired = false
+        lateOverlapChord = false
     }
 
     private fun cancelReplayInternal() {
@@ -256,7 +290,9 @@ class VolumeChordStateMachine(
         const val KEY_VOL_UP = 24       // KeyEvent.KEYCODE_VOLUME_UP
         const val KEY_VOL_DOWN = 25     // KeyEvent.KEYCODE_VOLUME_DOWN
         const val VOL_CHORD_WINDOW_MS = 180L
+        const val VOL_CHORD_OVERLAP_WINDOW_MS = 650L
         const val VOL_CHORD_HOLD_CTS_MS = 700L
+        const val VOL_CHORD_LATE_HOLD_CTS_MS = 450L
         const val VOL_DOWN_ERASER_ARM_MS = 210L
         const val VOL_CHORD_STALE_RESET_MS = 3500L
     }

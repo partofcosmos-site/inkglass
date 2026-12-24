@@ -154,4 +154,44 @@ class VolumeChordStateMachineTest {
         sm.onKeyUp(VolumeChordStateMachine.KEY_VOL_UP, 2060L)
         assertEquals(listOf(VolumeChordStateMachine.KEY_VOL_UP), cb.replayedKeys)
     }
+
+    @Test
+    fun lateOverlapHold280msPromotesToCts() {
+        val cb = FakeCallbacks()
+        val sm = VolumeChordStateMachine(cb)
+
+        // Key 1 pressed at t=1000, replay fires at 1190, Key 2 lands at t=1280 while Key 1 is STILL held
+        sm.onKeyDown(VolumeChordStateMachine.KEY_VOL_UP, 1000L, 0, overlayVisible = false, isActivelyTouchingCanvas = false, ctsHoldEnabled = true)
+        sm.onReplayTimeout(VolumeChordStateMachine.KEY_VOL_UP)
+        sm.onKeyDown(VolumeChordStateMachine.KEY_VOL_DOWN, 1280L, 0, overlayVisible = false, isActivelyTouchingCanvas = false, ctsHoldEnabled = true)
+
+        assertTrue(sm.chordConsumed)
+        assertTrue(sm.lateOverlapChord)
+        assertEquals(450L, cb.scheduledCtsDelayMs)
+
+        sm.onChordHoldCtsTimeout()
+        assertEquals(1, cb.ctsLaunches)
+        assertEquals(0, cb.inkGlassToggles)
+
+        sm.onKeyUp(VolumeChordStateMachine.KEY_VOL_UP, 1800L)
+        sm.onKeyUp(VolumeChordStateMachine.KEY_VOL_DOWN, 1820L)
+        assertFalse(sm.chordConsumed)
+        assertEquals(0, cb.inkGlassToggles)
+    }
+
+    @Test
+    fun lateOverlapEarlyReleaseDoesNotHijackInkGlass() {
+        val cb = FakeCallbacks()
+        val sm = VolumeChordStateMachine(cb)
+
+        sm.onKeyDown(VolumeChordStateMachine.KEY_VOL_UP, 1000L, 0, overlayVisible = false, isActivelyTouchingCanvas = false, ctsHoldEnabled = true)
+        sm.onReplayTimeout(VolumeChordStateMachine.KEY_VOL_UP)
+        sm.onKeyDown(VolumeChordStateMachine.KEY_VOL_DOWN, 1300L, 0, overlayVisible = false, isActivelyTouchingCanvas = false, ctsHoldEnabled = true)
+        sm.onKeyUp(VolumeChordStateMachine.KEY_VOL_UP, 1450L)
+        sm.onKeyUp(VolumeChordStateMachine.KEY_VOL_DOWN, 1470L)
+
+        assertEquals(0, cb.ctsLaunches)
+        assertEquals(0, cb.inkGlassToggles)
+        assertFalse(sm.chordConsumed)
+    }
 }

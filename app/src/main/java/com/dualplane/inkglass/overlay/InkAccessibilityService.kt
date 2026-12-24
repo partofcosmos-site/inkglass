@@ -155,11 +155,29 @@ class InkAccessibilityService : AccessibilityService() {
 
     private val ctsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != CircleToSearchTrigger.ACTION_TRIGGER_CTS) return
-            val delayMs = intent.getLongExtra(CircleToSearchLaunchActivity.EXTRA_DELAY_MS, 0L).coerceIn(0L, 1200L)
-            val withHaptic = intent.getBooleanExtra("with_haptic", true)
-            mainHandler.post {
-                CircleToSearchTrigger.launch(applicationContext, delayMs = delayMs, withHaptic = withHaptic)
+            when (intent?.action) {
+                CircleToSearchTrigger.ACTION_TRIGGER_CTS -> {
+                    val delayMs = intent.getLongExtra(CircleToSearchLaunchActivity.EXTRA_DELAY_MS, 0L).coerceIn(0L, 1200L)
+                    val withHaptic = intent.getBooleanExtra("with_haptic", true)
+                    mainHandler.post {
+                        CircleToSearchTrigger.launch(applicationContext, delayMs = delayMs, withHaptic = withHaptic)
+                    }
+                }
+                ACTION_CHORD_DIAG -> {
+                    if (intent.hasExtra("set_vol_chord")) {
+                        InkSettings.setVolChordEnabled(this@InkAccessibilityService, intent.getBooleanExtra("set_vol_chord", true))
+                    }
+                    if (intent.hasExtra("set_cts_hold")) {
+                        InkSettings.setVolChordCtsHoldEnabled(this@InkAccessibilityService, intent.getBooleanExtra("set_cts_hold", true))
+                    }
+                    Log.i(
+                        "InkGlassChord",
+                        "diag volChord=${InkSettings.isVolChordEnabled(this@InkAccessibilityService)} " +
+                            "ctsHold=${InkSettings.isVolChordCtsHoldEnabled(this@InkAccessibilityService)} " +
+                            "running=$isRunning overlay=$isOverlayVisible consumed=${volumeChord.chordConsumed} " +
+                            "upMs=${volumeChord.volUpDownMs} downMs=${volumeChord.volDownDownMs}"
+                    )
+                }
             }
         }
     }
@@ -202,7 +220,9 @@ class InkAccessibilityService : AccessibilityService() {
 
     private fun registerCtsReceiver() {
         if (ctsReceiverRegistered) return
-        val filter = IntentFilter(CircleToSearchTrigger.ACTION_TRIGGER_CTS)
+        val filter = IntentFilter(CircleToSearchTrigger.ACTION_TRIGGER_CTS).apply {
+            addAction(ACTION_CHORD_DIAG)
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(ctsReceiver, filter, Context.RECEIVER_EXPORTED)
@@ -261,11 +281,20 @@ class InkAccessibilityService : AccessibilityService() {
         if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
             return super.onKeyEvent(event)
         }
-        if (!InkSettings.isVolChordEnabled(this)) {
+        val chordEnabled = InkSettings.isVolChordEnabled(this)
+        val ctsHoldEnabled = InkSettings.isVolChordCtsHoldEnabled(this)
+        if (!chordEnabled) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                Log.i("InkGlassChord", "key_ignored_disabled code=$code")
+            }
             return super.onKeyEvent(event)
         }
 
         val now = SystemClock.uptimeMillis()
+        if (event.repeatCount == 0 && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)) {
+            val canceled = (event.flags and KeyEvent.FLAG_CANCELED) != 0
+            Log.i("InkGlassChord", "key act=${event.action} code=$code ctsHold=$ctsHoldEnabled canceled=$canceled")
+        }
         return when (event.action) {
             KeyEvent.ACTION_DOWN -> volumeChord.onKeyDown(
                 keyCode = code,
@@ -273,7 +302,7 @@ class InkAccessibilityService : AccessibilityService() {
                 repeatCount = event.repeatCount,
                 overlayVisible = isOverlayVisible && host != null,
                 isActivelyTouchingCanvas = host?.canvasView?.isActivelyTouching == true,
-                ctsHoldEnabled = InkSettings.isVolChordCtsHoldEnabled(this)
+                ctsHoldEnabled = ctsHoldEnabled
             )
             KeyEvent.ACTION_UP -> volumeChord.onKeyUp(
                 keyCode = code,
@@ -652,6 +681,7 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        const val ACTION_CHORD_DIAG = "com.dualplane.inkglass.ACTION_CHORD_DIAG"
         private const val VOL_CHORD_HOLD_CTS_MS = VolumeChordStateMachine.VOL_CHORD_HOLD_CTS_MS
         private const val VOL_CHORD_WINDOW_MS = VolumeChordStateMachine.VOL_CHORD_WINDOW_MS
 
