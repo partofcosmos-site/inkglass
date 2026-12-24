@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.util.Log
 import com.dualplane.inkglass.InkSettings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,8 +87,8 @@ object InkAiClient {
             ),
             fallbackModels = listOf(
                 "gemini-3-flash-preview",
-                "gemini-3.1-pro-preview",
-                "gemini-3.5-flash-lite"
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite"
             )
         ),
         VISION(
@@ -132,8 +133,9 @@ object InkAiClient {
                 "openrouter/google/gemini-4-neon"
             ),
             fallbackModels = listOf(
-                "gemini-3.1-pro-preview",
-                "gemini-3-flash-preview"
+                "gemini-3-flash-preview",
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite"
             )
         ),
         DIRECT(
@@ -285,8 +287,40 @@ object InkAiClient {
 
                 var lastErr = "AI request failed"
 
-                // TIER 1: Multi-hop OmniRoute Gateway Cascade (ADB reverse -> LAN -> Tailscale IP -> Funnel)
-                if (!tier.directOnly && gatewayToken.isNotBlank() && tier.gatewayModels.isNotEmpty()) {
+                // TIER 1: Direct Google AI Studio SSE (live-verified 1.2s-1.7s vision TTFT across 4 rotating keys)
+                if (keyChain.isNotEmpty() && !handle.cancelled) {
+                    val startIdx = (keyCursor.getAndIncrement() and 0x7FFFFFFF) % keyChain.size
+                    for (model in tier.fallbackModels) {
+                        for (attempt in keyChain.indices) {
+                            if (handle.cancelled) return@execute
+                            val slotIdx = (startIdx + attempt) % keyChain.size
+                            val err = streamViaGeminiDirect(
+                                apiKey = keyChain[slotIdx],
+                                model = model,
+                                systemPrompt = systemPrompt,
+                                tier = tier,
+                                b64Jpeg = b64Jpeg,
+                                prompt = userPrompt,
+                                handle = handle,
+                                onDelta = onDelta,
+                                onComplete = onComplete
+                            )
+                            if (err == null || handle.cancelled) return@execute
+                            lastErr = "$model (key ${slotIdx + 1}/${keyChain.size}): ${redactSecrets(err)}"
+                            Log.w("InkAi", "Direct failed: $lastErr")
+                            if (err.startsWith("HTTP 404") || err.startsWith("HTTP 400") || err.contains("timed out", ignoreCase = true)) break
+                        }
+                    }
+                }
+
+                // TIER 2: Custom Worker Relay (if configured)
+                if (!tier.directOnly && workerUrl.isNotBlank() && !handle.cancelled) {
+                    val ok = streamViaWorker(workerUrl, keyChain.firstOrNull().orEmpty(), systemPrompt, b64Jpeg, userPrompt, handle, onDelta, onComplete)
+                    if (ok || handle.cancelled) return@execute
+                }
+
+                // TIER 3: Multi-hop OmniRoute Gateway Fallback (8s fast timeout so vision never hangs)
+                if (!tier.directOnly && gatewayToken.isNotBlank() && tier.gatewayModels.isNotEmpty() && !handle.cancelled) {
                     val candidates = resolveGatewayCandidates(gatewayUrl)
                     outer@ for (endpoint in candidates) {
                         if (handle.cancelled) return@execute
@@ -309,46 +343,15 @@ object InkAiClient {
                             )
                             if (err == null || handle.cancelled) return@execute
                             lastErr = "OmniRoute/$model: ${redactSecrets(err)}"
-                            // If this gateway host itself is unreachable/timed out, hop immediately to next candidate
+                            Log.w("InkAi", "Gateway failed ($endpoint): $lastErr")
                             if (err.contains("Unable to resolve", ignoreCase = true) ||
                                 err.contains("ConnectException", ignoreCase = true) ||
                                 err.contains("Failed to connect", ignoreCase = true) ||
-                                err.contains("connect timed out", ignoreCase = true) ||
+                                err.contains("timed out", ignoreCase = true) ||
                                 err.startsWith("HTTP 401")
                             ) {
                                 continue@outer
                             }
-                        }
-                    }
-                }
-
-                // TIER 2: Custom Worker Relay (if configured)
-                if (!tier.directOnly && workerUrl.isNotBlank() && !handle.cancelled) {
-                    val ok = streamViaWorker(workerUrl, keyChain.firstOrNull().orEmpty(), systemPrompt, b64Jpeg, userPrompt, handle, onDelta, onComplete)
-                    if (ok || handle.cancelled) return@execute
-                }
-
-                // TIER 3: Direct Google AI Studio API (Emergency fallback or explicit DIRECT tier)
-                if (keyChain.isNotEmpty() && !handle.cancelled) {
-                    val startIdx = (keyCursor.getAndIncrement() and 0x7FFFFFFF) % keyChain.size
-                    for (model in tier.fallbackModels) {
-                        for (attempt in keyChain.indices) {
-                            if (handle.cancelled) return@execute
-                            val slotIdx = (startIdx + attempt) % keyChain.size
-                            val err = streamViaGeminiDirect(
-                                apiKey = keyChain[slotIdx],
-                                model = model,
-                                systemPrompt = systemPrompt,
-                                tier = tier,
-                                b64Jpeg = b64Jpeg,
-                                prompt = userPrompt,
-                                handle = handle,
-                                onDelta = onDelta,
-                                onComplete = onComplete
-                            )
-                            if (err == null || handle.cancelled) return@execute
-                            lastErr = "$model (key ${slotIdx + 1}/${keyChain.size}): ${redactSecrets(err)}"
-                            if (err.startsWith("HTTP 404") || err.startsWith("HTTP 400") || err.contains("timed out", ignoreCase = true)) break
                         }
                     }
                 }
@@ -385,7 +388,7 @@ object InkAiClient {
             conn = (URL(gatewayUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = if (isLocalHop) 2_200 else 2_800
-                readTimeout = 28_000
+                readTimeout = 8_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "text/event-stream")

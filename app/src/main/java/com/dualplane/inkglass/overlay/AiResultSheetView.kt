@@ -38,6 +38,7 @@ import android.widget.Toast
 import com.dualplane.inkglass.ai.AiHtmlMathRenderer
 import com.dualplane.inkglass.ai.InkAiClient
 import com.dualplane.inkglass.ai.MathMarkdownFormatter
+import com.dualplane.inkglass.InkSettings
 import com.dualplane.inkglass.ai.GeminiAppHandoff
 import com.dualplane.inkglass.ai.PersonalKeyVault
 import java.text.SimpleDateFormat
@@ -125,7 +126,9 @@ class AiResultSheetView(
     private val dp = context.resources.displayMetrics.density
     private var currentBitmap: Bitmap = capturedBitmap
     private var sheetState: SheetState = SheetState.FULL
-    private var brainTier: InkAiClient.BrainTier = InkAiClient.BrainTier.FAST
+    private var brainTier: InkAiClient.BrainTier = InkAiClient.BrainTier.fromName(InkSettings.getSelectedBrainTier(context))
+    private var aiPickerOpen = false
+    private lateinit var aiPickerDrawer: LinearLayout
 
     private val orbView: TextView
     private val panelContainer: LinearLayout
@@ -142,6 +145,7 @@ class AiResultSheetView(
     private var mathWebView: WebView? = null
     private var webViewReady = false
     private var pendingHtmlRaw: String? = null
+    private var pendingStatusMsg: String? = null
     private var pendingPreserveLatex = false
     private var lastJsPushMs = 0L
     private var fallbackScrollView: ScrollView? = null
@@ -254,10 +258,9 @@ class AiResultSheetView(
             }
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                brainTier = brainTier.next()
+                aiPickerOpen = !aiPickerOpen
+                aiPickerDrawer.visibility = if (aiPickerOpen) View.VISIBLE else View.GONE
                 refreshBrainBtnStyle()
-                Toast.makeText(context, "Brain: ${brainTier.label}", Toast.LENGTH_SHORT).show()
-                runPrompt(lastPrompt, lastTag, preserveRawLatexForRun)
             }
         }
         refreshBrainBtnStyle()
@@ -369,8 +372,8 @@ class AiResultSheetView(
         val hasGateway = PersonalKeyVault.hasGatewayConfigured()
         statusLabel = TextView(context).apply {
             text = when {
-                hasGateway -> "${brainTier.label} \u00B7 OmniRoute Gemini 4"
-                vaultCount > 0 -> "${brainTier.label} \u00B7 Vault Ready ($vaultCount keys)"
+                vaultCount > 0 -> "${brainTier.label} \u00B7 Direct Gemini 3 (${vaultCount}K)"
+                hasGateway -> "${brainTier.label} \u00B7 OmniRoute"
                 else -> "Ready"
             }
             textSize = 10.5f
@@ -381,6 +384,104 @@ class AiResultSheetView(
             attachDraggableHeaderTouch(this)
         }
         panelContainer.addView(statusLabel)
+
+        // Inline AI Model & App Picker Drawer (v12.4.0)
+        aiPickerDrawer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding((8 * dp).toInt(), (7 * dp).toInt(), (8 * dp).toInt(), (7 * dp).toInt())
+            background = GradientDrawable().apply {
+                setColor(0xFF0E1626.toInt())
+                cornerRadius = 12 * dp
+                setStroke((1 * dp).toInt(), 0x5538BDF8.toInt())
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (5 * dp).toInt()
+                bottomMargin = (3 * dp).toInt()
+            }
+        }
+        aiPickerDrawer.addView(TextView(context).apply {
+            text = "Stream AI Model (OmniRoute / Direct):"
+            textSize = 10f
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding(0, 0, 0, (4 * dp).toInt())
+        })
+        val modelScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+        val modelRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        InkAiClient.BrainTier.entries.forEach { tierOpt ->
+            val pill = TextView(context).apply {
+                text = tierOpt.label
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding((9 * dp).toInt(), (5 * dp).toInt(), (9 * dp).toInt(), (5 * dp).toInt())
+                background = GradientDrawable().apply {
+                    setColor((tierOpt.accentColor and 0x00FFFFFF) or 0x33000000)
+                    cornerRadius = 11 * dp
+                    setStroke((1 * dp).toInt(), (tierOpt.accentColor and 0x00FFFFFF) or 0xAA000000.toInt())
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = (5 * dp).toInt() }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    brainTier = tierOpt
+                    InkSettings.setSelectedBrainTier(context, tierOpt.name)
+                    aiPickerOpen = false
+                    aiPickerDrawer.visibility = View.GONE
+                    refreshBrainBtnStyle()
+                    Toast.makeText(context, "AI: ${tierOpt.label}", Toast.LENGTH_SHORT).show()
+                    runPrompt(lastPrompt, lastTag, preserveRawLatexForRun)
+                }
+            }
+            modelRow.addView(pill)
+        }
+        modelScroll.addView(modelRow)
+        aiPickerDrawer.addView(modelScroll)
+
+        aiPickerDrawer.addView(TextView(context).apply {
+            text = "Send Capture To AI App:"
+            textSize = 10f
+            setTextColor(0xFF94A3B8.toInt())
+            setPadding(0, (6 * dp).toInt(), 0, (4 * dp).toInt())
+        })
+        val appScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+        val appRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        GeminiAppHandoff.KNOWN_AI_APPS.forEach { target ->
+            val appPill = TextView(context).apply {
+                text = target.label
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding((9 * dp).toInt(), (5 * dp).toInt(), (9 * dp).toInt(), (5 * dp).toInt())
+                background = GradientDrawable().apply {
+                    setColor(0xFF172236.toInt())
+                    cornerRadius = 11 * dp
+                    setStroke((1 * dp).toInt(), (target.accentColor and 0x00FFFFFF) or 0x88000000.toInt())
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = (5 * dp).toInt() }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    aiPickerOpen = false
+                    aiPickerDrawer.visibility = View.GONE
+                    val typed = followUpInput.text?.toString()?.trim().orEmpty()
+                    val handoffPrompt = typed.ifBlank { lastPrompt }
+                    setState(SheetState.MINIMIZED)
+                    GeminiAppHandoff.sendToSpecificAiApp(context, currentBitmap, target.packageName, target.label, handoffPrompt)
+                }
+            }
+            appRow.addView(appPill)
+        }
+        appScroll.addView(appRow)
+        aiPickerDrawer.addView(appScroll)
+        panelContainer.addView(aiPickerDrawer)
 
         // Scrollable 5-Mode Ink-Native Studio Bar
         modeScroll = HorizontalScrollView(context).apply {
@@ -577,21 +678,31 @@ class AiResultSheetView(
             setState(SheetState.MINIMIZED)
             postDelayed({ GeminiAppHandoff.launchGeminiLiveAssist(context) }, 140L)
         }
+        val ctsBtn = makeActionBtn("\u25CE CTS", 0xFF38BDF8.toInt()) {
+            setState(SheetState.MINIMIZED)
+            postDelayed({ CircleToSearchTrigger.launch(context) }, 140L)
+        }
 
-        val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        val gap = (4 * dp).toInt()
-        footerRow.addView(geminiAppBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        footerRow.addView(geminiLiveBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        footerRow.addView(copyBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        footerRow.addView(shotBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        footerRow.addView(ttsBtn, lp)
-        footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        footerRow.addView(retryBtn, lp)
-        panelContainer.addView(footerRow)
+        val gap = (5 * dp).toInt()
+        val btnList = listOf(geminiAppBtn, geminiLiveBtn, ctsBtn, copyBtn, shotBtn, ttsBtn, retryBtn)
+        btnList.forEachIndexed { idx, btn ->
+            btn.isSingleLine = true
+            btn.setPadding((10 * dp).toInt(), btn.paddingTop, (10 * dp).toInt(), btn.paddingBottom)
+            footerRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            if (idx < btnList.lastIndex) {
+                footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
+            }
+        }
+        val footerScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(footerRow)
+        }
+        panelContainer.addView(footerScroll)
 
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -628,8 +739,13 @@ class AiResultSheetView(
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         webViewReady = true
-                        pendingHtmlRaw?.let { raw ->
+                        val raw = pendingHtmlRaw
+                        if (raw != null) {
                             pushToWebView(raw, pendingPreserveLatex, force = true)
+                        } else {
+                            pendingStatusMsg?.let { msg ->
+                                view?.evaluateJavascript(AiHtmlMathRenderer.buildStatusJs(msg), null)
+                            }
                         }
                     }
                 }
@@ -647,8 +763,13 @@ class AiResultSheetView(
             wv.postDelayed({
                 if (!webViewReady && mathWebView === wv) {
                     webViewReady = true
-                    pendingHtmlRaw?.let { raw ->
+                    val raw = pendingHtmlRaw
+                    if (raw != null) {
                         pushToWebView(raw, pendingPreserveLatex, force = true)
+                    } else {
+                        pendingStatusMsg?.let { msg ->
+                            wv.evaluateJavascript(AiHtmlMathRenderer.buildStatusJs(msg), null)
+                        }
                     }
                 }
             }, 220L)
@@ -675,6 +796,7 @@ class AiResultSheetView(
 
     private fun pushStatusToBody(msg: String) {
         pendingHtmlRaw = null
+        pendingStatusMsg = msg
         val wv = mathWebView
         if (wv != null && webViewReady) {
             wv.evaluateJavascript(AiHtmlMathRenderer.buildStatusJs(msg), null)
@@ -684,6 +806,7 @@ class AiResultSheetView(
     }
 
     private fun pushToWebView(raw: String, preserveRawLatex: Boolean, force: Boolean) {
+        pendingStatusMsg = null
         pendingHtmlRaw = raw
         pendingPreserveLatex = preserveRawLatex
         val wv = mathWebView
@@ -736,7 +859,7 @@ class AiResultSheetView(
     }
 
     private fun refreshBrainBtnStyle() {
-        brainBtn.text = brainTier.label
+        brainBtn.text = "${brainTier.label} ${if (aiPickerOpen) "\u25B4" else "\u25BE"}"
         brainBtn.setTextColor(0xFF0B1220.toInt())
         brainBtn.background = GradientDrawable().apply {
             setColor(brainTier.accentColor)

@@ -291,8 +291,8 @@ class VolumeChordStateMachine(
         const val KEY_VOL_DOWN = 25     // KeyEvent.KEYCODE_VOLUME_DOWN
         const val VOL_CHORD_WINDOW_MS = 180L
         const val VOL_CHORD_OVERLAP_WINDOW_MS = 650L
-        const val VOL_CHORD_HOLD_CTS_MS = 700L
-        const val VOL_CHORD_LATE_HOLD_CTS_MS = 450L
+        const val VOL_CHORD_HOLD_CTS_MS = 500L
+        const val VOL_CHORD_LATE_HOLD_CTS_MS = 380L
         const val VOL_DOWN_ERASER_ARM_MS = 210L
         const val VOL_CHORD_STALE_RESET_MS = 3500L
     }

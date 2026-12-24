@@ -1471,9 +1471,15 @@ class DualWindowOverlayHost(
         val popUpPillBtn = makeMiniPillBtn("⧉ Pop", 0xFFFDE68A.toInt(), 0x24F59E0B.toInt(), 0x66F59E0B.toInt(), compact = compactDock) {
             PopUpLauncherOverlay.show(uiContext)
         }
+        val ctsPillBtn = makeMiniPillBtn("\u25CE CTS", 0xFFBAE6FD.toInt(), 0x2438BDF8.toInt(), 0x6638BDF8.toInt(), compact = compactDock) {
+            setPopoverVisible(false)
+            setPageManagerVisible(false)
+            CircleToSearchTrigger.launch(uiContext)
+        }
         row2.addView(zoomPillBtn)
         row2.addView(fitPillBtn)
         row2.addView(aiPillBtn)
+        row2.addView(ctsPillBtn)
         row2.addView(beamPillBtn)
         row2.addView(popUpPillBtn)
 
