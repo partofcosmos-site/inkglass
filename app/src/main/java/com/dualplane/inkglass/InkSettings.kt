@@ -23,6 +23,12 @@ object InkSettings {
     private const val KEY_BEAM_AUTO_RECEIVE = "beam_auto_receive"
     private const val KEY_SELECTED_BRAIN_TIER = "selected_brain_tier"
     private const val KEY_AUTO_COMPACT = "auto_compact_enabled"
+    private const val KEY_CAP_PEN_MODE = "capacitive_pen_mode_enabled"
+    private const val KEY_CAP_OFFSET_X_DP = "capacitive_offset_x_dp"
+    private const val KEY_CAP_OFFSET_Y_DP = "capacitive_offset_y_dp"
+    private const val KEY_CAP_PALM_MAX_MAJOR_PX = "capacitive_palm_max_major_px"
+    private const val KEY_DOCK_WIDTH_DP = "dock_width_dp"
+    private const val KEY_DOCK_SCALE = "dock_scale"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -126,6 +132,64 @@ object InkSettings {
         prefs(context).edit()
             .remove(KEY_EDGE_SNAPPED_RIGHT)
             .remove(KEY_EDGE_Y_FRAC)
+            .apply()
+    }
+
+    fun isCapacitivePenModeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CAP_PEN_MODE, false)
+
+    fun setCapacitivePenModeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_CAP_PEN_MODE, enabled).apply()
+    }
+
+    fun getCapacitiveOffsetXdp(context: Context): Float =
+        prefs(context).getFloat(KEY_CAP_OFFSET_X_DP, 0f).coerceIn(-16f, 16f)
+
+    fun setCapacitiveOffsetXdp(context: Context, offsetDp: Float) {
+        prefs(context).edit().putFloat(KEY_CAP_OFFSET_X_DP, offsetDp.coerceIn(-16f, 16f)).apply()
+    }
+
+    fun getCapacitiveOffsetYdp(context: Context): Float =
+        prefs(context).getFloat(KEY_CAP_OFFSET_Y_DP, -6f).coerceIn(-24f, 16f)
+
+    fun setCapacitiveOffsetYdp(context: Context, offsetDp: Float) {
+        prefs(context).edit().putFloat(KEY_CAP_OFFSET_Y_DP, offsetDp.coerceIn(-24f, 16f)).apply()
+    }
+
+    fun getCapacitivePalmMaxMajorPx(context: Context): Float =
+        prefs(context).getFloat(KEY_CAP_PALM_MAX_MAJOR_PX, 52f).coerceIn(24f, 120f)
+
+    fun setCapacitivePalmMaxMajorPx(context: Context, maxMajorPx: Float) {
+        prefs(context).edit().putFloat(KEY_CAP_PALM_MAX_MAJOR_PX, maxMajorPx.coerceIn(24f, 120f)).apply()
+    }
+
+    fun resetCapacitivePenCalibration(context: Context) {
+        prefs(context).edit()
+            .putFloat(KEY_CAP_OFFSET_X_DP, 0f)
+            .putFloat(KEY_CAP_OFFSET_Y_DP, -6f)
+            .putFloat(KEY_CAP_PALM_MAX_MAJOR_PX, 52f)
+            .apply()
+    }
+
+    fun getDockWidthDp(context: Context): Float =
+        prefs(context).getFloat(KEY_DOCK_WIDTH_DP, 0f)
+
+    fun setDockWidthDp(context: Context, widthDp: Float) {
+        val v = if (widthDp <= 0f) 0f else widthDp.coerceIn(190f, 1200f)
+        prefs(context).edit().putFloat(KEY_DOCK_WIDTH_DP, v).apply()
+    }
+
+    fun getDockScale(context: Context): Float =
+        prefs(context).getFloat(KEY_DOCK_SCALE, 1.0f).coerceIn(0.75f, 1.40f)
+
+    fun setDockScale(context: Context, scale: Float) {
+        prefs(context).edit().putFloat(KEY_DOCK_SCALE, scale.coerceIn(0.75f, 1.40f)).apply()
+    }
+
+    fun resetDockSize(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_DOCK_WIDTH_DP)
+            .remove(KEY_DOCK_SCALE)
             .apply()
     }
 

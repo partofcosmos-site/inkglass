@@ -1,4 +1,4 @@
-﻿package com.dualplane.inkglass.export
+package com.dualplane.inkglass.export
 
 import android.content.ClipData
 import android.content.ClipboardManager

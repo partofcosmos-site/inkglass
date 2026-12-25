@@ -1,5 +1,7 @@
 package com.dualplane.inkglass.ink
 
+import com.dualplane.inkglass.InkSettings
+
 import android.content.Context
 import android.graphics.BlendMode
 import android.graphics.Bitmap
@@ -976,13 +978,19 @@ class InkCanvasView(context: Context) : View(context) {
         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
         if (stylusOnlyMode && !isStylus) return false
 
+        val capPenMode = !isStylus && InkSettings.isCapacitivePenModeEnabled(context)
+        val capDensity = resources.displayMetrics.density
+        val capOffsetX = if (capPenMode) InkSettings.getCapacitiveOffsetXdp(context) * capDensity else 0f
+        val capOffsetY = if (capPenMode) InkSettings.getCapacitiveOffsetYdp(context) * capDensity else 0f
+        val capPalmMaxMajor = if (capPenMode) InkSettings.getCapacitivePalmMaxMajorPx(context) else 0f
+
         val offsetX: Float
         val offsetY: Float
         if (localCoords) {
-            offsetX = 0f; offsetY = 0f
+            offsetX = capOffsetX; offsetY = capOffsetY
         } else {
             getLocationOnScreen(screenLoc)
-            offsetX = -screenLoc[0].toFloat(); offsetY = -screenLoc[1].toFloat()
+            offsetX = -screenLoc[0].toFloat() + capOffsetX; offsetY = -screenLoc[1].toFloat() + capOffsetY
         }
 
         val isLassoTouch = activeBrush == BrushType.LASSO &&
@@ -996,6 +1004,10 @@ class InkCanvasView(context: Context) : View(context) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (capPenMode && capPalmMaxMajor > 0f) {
+                    val major = event.getTouchMajor(0)
+                    if (major > capPalmMaxMajor) return false
+                }
                 cancelPendingAutoCompact(clearPending = false)
                 if (localCoords) requestUnbufferedDispatch(event)
                 multiTouchActive = false
@@ -1009,7 +1021,11 @@ class InkCanvasView(context: Context) : View(context) {
                     isStylus && (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 -> BrushType.ERASER
                     else -> activeBrush
                 }
-                if (isStylus) { filterX.configureForStylus(); filterY.configureForStylus() } else { filterX.configureForFinger(); filterY.configureForFinger() }
+                when {
+                    isStylus -> { filterX.configureForStylus(); filterY.configureForStylus() }
+                    capPenMode -> { filterX.configureForCapacitivePen(); filterY.configureForCapacitivePen() }
+                    else -> { filterX.configureForFinger(); filterY.configureForFinger() }
+                }
                 filterX.reset(); filterY.reset()
                 activePoints.clear(); activeSnapped = null; predictedPoints = emptyList()
                 pendingErasedStrokes.clear(); shapeSnapped = false; lastSimPressure = 0.6f
@@ -1122,6 +1138,15 @@ class InkCanvasView(context: Context) : View(context) {
                 }
 
                 val x = event.getX(pIdx) + offsetX
+                if (capPenMode && capPalmMaxMajor > 0f && event.getTouchMajor(pIdx) > capPalmMaxMajor) {
+                    handler.removeCallbacks(dwellRunnable)
+                    activePoints.clear(); activeSnapped = null; predictedPoints = emptyList()
+                    eraserCursorVisible = false
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                    onStrokeStateChanged?.invoke(false)
+                    invalidate()
+                    return true
+                }
                 val y = event.getY(pIdx) + offsetY
                 val tNs = event.eventTime * 1_000_000L
 

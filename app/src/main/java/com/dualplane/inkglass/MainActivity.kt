@@ -25,6 +25,7 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -240,6 +241,101 @@ class MainActivity : Activity() {
             })
         }
         root.addView(trigCard)
+
+        // === CAPACITIVE PEN CALIBRATION (PASSIVE STYLUS PARALLAX + PALM GUARD) ===
+        val capCard = makeSectionCard(dp, bottomMarginDp = 14f)
+        capCard.addView(makeSectionLabel("CAPACITIVE PEN CALIBRATION", dp))
+
+        val capControlsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (InkSettings.isCapacitivePenModeEnabled(this@MainActivity)) View.VISIBLE else View.GONE
+            setPadding(0, (6 * dp).toInt(), 0, (4 * dp).toInt())
+        }
+
+        capCard.addView(makeSwitchRow(
+            title = "Passive Capacitive Pen Mode",
+            subtitle = "Parallax offset, micro-jitter smoothing & palm rejection for non-EMR styluses",
+            checked = InkSettings.isCapacitivePenModeEnabled(this),
+            dp = dp
+        ) { enabled ->
+            InkSettings.setCapacitivePenModeEnabled(this, enabled)
+            capControlsBox.visibility = if (enabled) View.VISIBLE else View.GONE
+        })
+
+        fun addCalibrationSlider(
+            label: String,
+            minVal: Int,
+            maxVal: Int,
+            initialVal: Int,
+            unit: String,
+            onChange: (Int) -> Unit
+        ): Pair<SeekBar, TextView> {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (8 * dp).toInt(), 0, (2 * dp).toInt())
+            }
+            val titleTv = TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(ObsidianGlass.TEXT_PRIMARY)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val valueTv = TextView(this).apply {
+                text = "${if (initialVal > 0 && minVal < 0) "+" else ""}$initialVal $unit"
+                textSize = 12.5f
+                typeface = Typeface.MONOSPACE
+                setTextColor(ObsidianGlass.TEXT_MUTED)
+            }
+            row.addView(titleTv)
+            row.addView(valueTv)
+            capControlsBox.addView(row)
+
+            val bar = SeekBar(this).apply {
+                max = maxVal - minVal
+                progress = (initialVal - minVal).coerceIn(0, maxVal - minVal)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        val v = minVal + p
+                        valueTv.text = "${if (v > 0 && minVal < 0) "+" else ""}$v $unit"
+                        if (fromUser) onChange(v)
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+                })
+            }
+            capControlsBox.addView(bar)
+            return Pair(bar, valueTv)
+        }
+
+        val (capYBar, capYVal) = addCalibrationSlider(
+            "Y Tip Parallax", -20, 12, InkSettings.getCapacitiveOffsetYdp(this).toInt(), "dp"
+        ) { InkSettings.setCapacitiveOffsetYdp(this, it.toFloat()) }
+
+        val (capXBar, capXVal) = addCalibrationSlider(
+            "X Tip Parallax", -12, 12, InkSettings.getCapacitiveOffsetXdp(this).toInt(), "dp"
+        ) { InkSettings.setCapacitiveOffsetXdp(this, it.toFloat()) }
+
+        val (capPalmBar, capPalmVal) = addCalibrationSlider(
+            "Palm Guard (max touchMajor)", 28, 96, InkSettings.getCapacitivePalmMaxMajorPx(this).toInt(), "px"
+        ) { InkSettings.setCapacitivePalmMaxMajorPx(this, it.toFloat()) }
+
+        capControlsBox.addView(TextView(this).apply {
+            text = "Reset calibration defaults"
+            textSize = 12.5f
+            setTextColor(ObsidianGlass.TEXT_MUTED)
+            setPadding(0, (10 * dp).toInt(), 0, (2 * dp).toInt())
+            setOnClickListener {
+                InkSettings.resetCapacitivePenCalibration(this@MainActivity)
+                capYBar.progress = -6 - (-20); capYVal.text = "-6 dp"
+                capXBar.progress = 0 - (-12); capXVal.text = "0 dp"
+                capPalmBar.progress = 52 - 28; capPalmVal.text = "52 px"
+                Toast.makeText(this@MainActivity, "Capacitive pen defaults restored", Toast.LENGTH_SHORT).show()
+            }
+        })
+
+        capCard.addView(capControlsBox)
+        root.addView(capCard)
 
         // === INKGLASS AI CARD (CLEAN STATUS + PROGRESSIVE-DISCLOSURE ADVANCED DRAWER) ===
         val aiCard = makeSectionCard(dp, bottomMarginDp = 14f)

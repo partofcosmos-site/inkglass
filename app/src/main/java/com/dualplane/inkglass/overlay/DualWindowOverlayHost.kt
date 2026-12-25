@@ -22,6 +22,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -93,6 +94,19 @@ class DualWindowOverlayHost(
     lateinit var toolbarView: FrameLayout
         private set
     private lateinit var fullDockLayout: DraggableDockLayout
+    private lateinit var row1Scroll: HorizontalScrollView
+    private lateinit var row2Scroll: HorizontalScrollView
+    private lateinit var dockResizeHandle: IconChipView
+    private lateinit var barScaleSlider: InkSliderView
+    private lateinit var barScaleValueLabel: TextView
+    private val scalableRow1Chips = ArrayList<Pair<IconChipView, Float>>()
+    private val scalableRow2Chips = ArrayList<Pair<IconChipView, Float>>()
+    private val scalableMiniPills = ArrayList<Pair<TextView, Boolean>>()
+    var dockScale: Float = 1.0f
+        private set
+    var customDockWidthDp: Float = 0f
+        private set
+    private var isResizingDock = false
     private lateinit var popoverContainer: LinearLayout
     private lateinit var pageManagerContainer: LinearLayout
     private lateinit var pageManagerList: LinearLayout
@@ -466,6 +480,9 @@ class DualWindowOverlayHost(
             if (drawing && popoverOpen) {
                 setPopoverVisible(false)
             }
+            if (drawing && pageManagerOpen) {
+                setPageManagerVisible(false)
+            }
             toolbarView.animate().alpha(if (drawing) 0.16f else 0.98f).setDuration(110).start()
         }
 
@@ -520,6 +537,7 @@ class DualWindowOverlayHost(
         hideCaptureHud()
         hideZoomBox()
         hideAiSheet()
+        runCatching { beamIo.shutdownNow() }
         runCatching { wm.removeViewImmediate(toolbarView) }
         runCatching { wm.removeViewImmediate(canvasContainer) }
         isAttached = false
@@ -638,13 +656,98 @@ class DualWindowOverlayHost(
         reclampForBounds(b.width(), b.height())
     }
 
+    internal fun effectiveDockWidthPx(boundsW: Int): Int {
+        val safeBoundsW = if (boundsW > 0) boundsW else wm.currentWindowMetrics.bounds.width().coerceAtLeast((320 * dp).roundToInt())
+        val maxW = (safeBoundsW - (12 * dp).roundToInt()).coerceAtLeast((200 * dp).roundToInt())
+        val minW = (200 * dp).roundToInt().coerceAtMost(maxW)
+        return if (customDockWidthDp > 0f) {
+            (customDockWidthDp * dp).roundToInt().coerceIn(minW, maxW)
+        } else {
+            val autoW = (540f * dp * dockScale).roundToInt()
+            autoW.coerceIn(minW, maxW)
+        }
+    }
+
+    fun setDockSize(widthDp: Float, scale: Float, persist: Boolean = true) {
+        customDockWidthDp = if (widthDp <= 0f) 0f else widthDp.coerceIn(200f, 1200f)
+        dockScale = scale.coerceIn(0.75f, 1.40f)
+        applyDockScaleAndWidth()
+        if (persist) {
+            InkSettings.setDockWidthDp(context, customDockWidthDp)
+            InkSettings.setDockScale(context, dockScale)
+        }
+    }
+
+    fun resetDockSize() {
+        customDockWidthDp = 0f
+        dockScale = 1.0f
+        InkSettings.resetDockSize(context)
+        applyDockScaleAndWidth()
+    }
+
+    private fun applyDockScaleAndWidth(boundsWOverride: Int = -1) {
+        if (!::fullDockLayout.isInitialized) return
+        val b = wm.currentWindowMetrics.bounds
+        val boundsW = if (boundsWOverride > 0) boundsWOverride else b.width()
+        val s = dockScale
+
+        val padH = (7f * dp * s).roundToInt().coerceIn((4 * dp).toInt(), (12 * dp).toInt())
+        val padV = (6f * dp * s).roundToInt().coerceIn((4 * dp).toInt(), (10 * dp).toInt())
+        fullDockLayout.setPadding(padH, padV, padH, padV)
+
+        val targetW = effectiveDockWidthPx(boundsW)
+        val lp = (fullDockLayout.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(targetW, FrameLayout.LayoutParams.WRAP_CONTENT)
+        if (lp.width != targetW) {
+            lp.width = targetW
+            fullDockLayout.layoutParams = lp
+        }
+
+        if (::modePill.isInitialized) {
+            modePill.uiScale = s
+        }
+        for ((chip, baseDp) in scalableRow1Chips) {
+            chip.chipDp = baseDp * s
+        }
+        for ((chip, baseDp) in scalableRow2Chips) {
+            chip.chipDp = baseDp * s
+        }
+        for ((pill, compact) in scalableMiniPills) {
+            val baseText = if (compact) 9.4f else 10.5f
+            val basePad = if (compact) 4.4f else 7f
+            val baseH = (24f * dp * s).roundToInt().coerceIn((20 * dp).toInt(), (36 * dp).toInt())
+            pill.textSize = (baseText * s).coerceIn(8.2f, 14.5f)
+            val hPad = (basePad * dp * s).roundToInt().coerceAtLeast((3 * dp).toInt())
+            val vPad = (3f * dp * s).roundToInt().coerceAtLeast((2 * dp).toInt())
+            pill.setPadding(hPad, vPad, hPad, vPad)
+            val plp = pill.layoutParams
+            if (plp != null && plp.height != baseH) {
+                plp.height = baseH
+                pill.layoutParams = plp
+            }
+        }
+        if (::barScaleSlider.isInitialized) {
+            barScaleSlider.value = s
+        }
+        if (::barScaleValueLabel.isInitialized) {
+            barScaleValueLabel.text = "${(s * 100f).roundToInt()}%"
+        }
+        fullDockLayout.requestLayout()
+
+        if (isAttached && !isDockedEdgePeek && !isCollapsedToOrb) {
+            val maxX = (boundsW - targetW).coerceAtLeast(0)
+            toolbarParams.x = toolbarParams.x.coerceIn(0, maxX)
+            runCatching { wm.updateViewLayout(toolbarView, toolbarParams) }
+        }
+    }
+
     internal fun reclampForBounds(boundsW: Int, boundsH: Int) {
         if (!isAttached || boundsW <= 0 || boundsH <= 0) return
         when {
             isDockedEdgePeek -> {
                 val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
                 val minY = (48 * dp).toInt()
-                val maxY = (boundsH - (176 * dp).toInt()).coerceAtLeast(minY)
+                val maxY = (boundsH - ((EdgePeekHandleView.HEIGHT_DP + 16f) * dp).roundToInt()).coerceAtLeast(minY)
                 toolbarParams.x = if (edgePeekView.snappedRight) (boundsW - peekW).coerceAtLeast(0) else 0
                 toolbarParams.y = toolbarParams.y.coerceIn(minY, maxY)
             }
@@ -658,7 +761,8 @@ class DualWindowOverlayHost(
                 toolbarParams.y = toolbarParams.y.coerceIn(minY, maxY)
             }
             else -> {
-                val dockW = if (toolbarView.width > 0) toolbarView.width else (348 * dp).toInt()
+                applyDockScaleAndWidth(boundsWOverride = boundsW)
+                val dockW = effectiveDockWidthPx(boundsW)
                 val dockH = if (toolbarView.height > 0) toolbarView.height else (72 * dp).toInt()
                 val maxX = (boundsW - dockW).coerceAtLeast(0)
                 val minY = (24 * dp).toInt()
@@ -694,12 +798,12 @@ class DualWindowOverlayHost(
             edgePeekView.visibility = View.VISIBLE
             val peekW = (EdgePeekHandleView.WIDTH_DP * dp).roundToInt()
             val minY = (48 * dp).toInt()
-            val maxY = (b.height() - (176 * dp).toInt()).coerceAtLeast(minY)
+            val maxY = (b.height() - ((EdgePeekHandleView.HEIGHT_DP + 16f) * dp).roundToInt()).coerceAtLeast(minY)
             val hasSaved = InkSettings.hasSavedEdgePeek(context)
             val snapRight = if (hasSaved) {
                 InkSettings.isEdgePeekSnappedRight(context)
             } else {
-                val dockW = if (fullDockLayout.width > 0) fullDockLayout.width else (340 * dp).toInt()
+                val dockW = if (fullDockLayout.width > 0) fullDockLayout.width else effectiveDockWidthPx(b.width())
                 (toolbarParams.x + dockW / 2) >= (b.width() * 0.45f).roundToInt()
             }
             val targetY = if (hasSaved) {
@@ -712,15 +816,22 @@ class DualWindowOverlayHost(
             syncModePill()
             toolbarParams.x = if (snapRight) (b.width() - peekW).coerceAtLeast(0) else 0
             toolbarParams.y = targetY.coerceIn(minY, maxY)
+            if (isAttached) {
+                wm.updateViewLayout(toolbarView, toolbarParams)
+                showStatusBanner("Minimized to Edge Bar", "Tap ‹ on edge to expand • Long-press — for Orb", durationMs = 1500L)
+            }
         } else {
             edgePeekView.visibility = View.GONE
             miniOrbView.visibility = View.GONE
             fullDockLayout.visibility = View.VISIBLE
-            val maxX = (b.width() - (348 * dp).toInt()).coerceAtLeast(0)
-            toolbarParams.x = savedDockX.coerceIn((8 * dp).toInt(), maxX)
+            applyDockScaleAndWidth(boundsWOverride = b.width())
+            val dockW = effectiveDockWidthPx(b.width())
+            val maxX = (b.width() - dockW).coerceAtLeast(0)
+            val minX = (6 * dp).toInt().coerceAtMost(maxX)
+            toolbarParams.x = savedDockX.coerceIn(minX, maxX)
             toolbarParams.y = savedDockY.coerceIn((24 * dp).toInt(), (b.height() - (120 * dp).toInt()).coerceAtLeast((24 * dp).toInt()))
+            if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
         }
-        if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
     }
 
     fun toggleCollapseToOrb(collapse: Boolean) {
@@ -741,11 +852,18 @@ class DualWindowOverlayHost(
             } else {
                 (b.width() - orbPx - (8 * dp).toInt()).coerceAtLeast(0)
             }
+            if (isAttached) {
+                wm.updateViewLayout(toolbarView, toolbarParams)
+                showStatusBanner("Minimized to Orb", "Tap orb to expand • Long-press = Draw/Scroll", durationMs = 1500L)
+            }
         } else {
-            val maxX = (b.width() - (348 * dp).toInt()).coerceAtLeast(0)
-            toolbarParams.x = savedDockX.coerceIn((8 * dp).toInt(), maxX)
+            applyDockScaleAndWidth(boundsWOverride = b.width())
+            val dockW = effectiveDockWidthPx(b.width())
+            val maxX = (b.width() - dockW).coerceAtLeast(0)
+            val minX = (6 * dp).toInt().coerceAtMost(maxX)
+            toolbarParams.x = savedDockX.coerceIn(minX, maxX)
+            if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
         }
-        if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
     }
 
     fun isPointInsideToolbar(rawX: Float, rawY: Float): Boolean {
@@ -963,17 +1081,38 @@ class DualWindowOverlayHost(
         private var dragging = false
         private val slopPx = 10f * dp
 
-        private fun isTouchInsideSliders(rawX: Float, rawY: Float): Boolean {
-            if (!popoverOpen) return false
+        private fun isTouchInsideView(v: View, rawX: Float, rawY: Float, padPx: Float = 0f): Boolean {
+            if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
             val loc = IntArray(2)
-            for (slider in listOf(widthSlider, opacitySlider)) {
-                slider.getLocationOnScreen(loc)
-                if (rawX >= loc[0] && rawX <= loc[0] + slider.width &&
-                    rawY >= loc[1] - 8 * dp && rawY <= loc[1] + slider.height + 8 * dp
-                ) {
-                    return true
-                }
+            v.getLocationOnScreen(loc)
+            return rawX >= loc[0] - padPx && rawX <= loc[0] + v.width + padPx &&
+                rawY >= loc[1] - padPx && rawY <= loc[1] + v.height + padPx
+        }
+
+        private fun isTouchInsideSlidersOrResize(rawX: Float, rawY: Float): Boolean {
+            if (isResizingDock) return true
+            if (::dockResizeHandle.isInitialized && isTouchInsideView(dockResizeHandle, rawX, rawY, 6f * dp)) {
+                return true
             }
+            if (!popoverOpen) return false
+            val sliders = buildList {
+                add(widthSlider)
+                add(opacitySlider)
+                if (::barScaleSlider.isInitialized) add(barScaleSlider)
+            }
+            for (slider in sliders) {
+                if (isTouchInsideView(slider, rawX, rawY, 8f * dp)) return true
+            }
+            return false
+        }
+
+        private fun canScrollStripHorizontallyAt(rawX: Float, rawY: Float): Boolean {
+            if (::row1Scroll.isInitialized && isTouchInsideView(row1Scroll, rawX, rawY) &&
+                (row1Scroll.canScrollHorizontally(-1) || row1Scroll.canScrollHorizontally(1))
+            ) return true
+            if (::row2Scroll.isInitialized && isTouchInsideView(row2Scroll, rawX, rawY) &&
+                (row2Scroll.canScrollHorizontally(-1) || row2Scroll.canScrollHorizontally(1))
+            ) return true
             return false
         }
 
@@ -988,9 +1127,14 @@ class DualWindowOverlayHost(
                     return false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (isTouchInsideSliders(downRawX, downRawY)) return false
-                    val dist = hypot((ev.rawX - downRawX).toDouble(), (ev.rawY - downRawY).toDouble())
+                    if (isTouchInsideSlidersOrResize(downRawX, downRawY)) return false
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    val dist = hypot(dx.toDouble(), dy.toDouble())
                     if (dist > slopPx) {
+                        if (abs(dx) > abs(dy) * 1.25f && canScrollStripHorizontallyAt(downRawX, downRawY)) {
+                            return false
+                        }
                         dragging = true
                         return true
                     }
@@ -1169,7 +1313,7 @@ class DualWindowOverlayHost(
                                 handle.snappedRight = snapRight
                                 toolbarParams.x = if (snapRight) (b.width() - peekW).coerceAtLeast(0) else 0
                                 val minY = (48 * dp).toInt()
-                                val maxY = (b.height() - (110 * dp).toInt()).coerceAtLeast(minY)
+                                val maxY = (b.height() - ((EdgePeekHandleView.HEIGHT_DP + 16f) * dp).roundToInt()).coerceAtLeast(minY)
                                 toolbarParams.y = toolbarParams.y.coerceIn(minY, maxY)
                                 if (isAttached) wm.updateViewLayout(toolbarView, toolbarParams)
                                 val yFrac = if (b.height() > 0) toolbarParams.y.toFloat() / b.height().toFloat() else 0.35f
@@ -1196,6 +1340,79 @@ class DualWindowOverlayHost(
                 MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(lpRunnable)
                     handle.pressedZone = EdgePeekHandleView.PressedZone.NONE
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun attachDockResizeListener(handle: IconChipView) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startW = 0
+        var startScale = 1.0f
+        var dragged = false
+        var lastTapMs = 0L
+        val slopPx = 6f * dp
+
+        handle.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    isResizingDock = true
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    val b = wm.currentWindowMetrics.bounds
+                    startW = if (fullDockLayout.width > 0) fullDockLayout.width else effectiveDockWidthPx(b.width())
+                    startScale = dockScale
+                    dragged = false
+                    v.isPressed = true
+                    handle.isToolActive = true
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!dragged && hypot(dx.toDouble(), dy.toDouble()) > slopPx) {
+                        dragged = true
+                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    if (dragged) {
+                        val b = wm.currentWindowMetrics.bounds
+                        val maxW = (b.width() - (12 * dp).roundToInt()).coerceAtLeast((200 * dp).roundToInt())
+                        val minW = (200 * dp).roundToInt().coerceAtMost(maxW)
+                        val targetW = (startW + dx.roundToInt()).coerceIn(minW, maxW)
+                        val targetScale = (startScale + (dy / (180f * dp))).coerceIn(0.75f, 1.40f)
+                        setDockSize(targetW / dp, targetScale, persist = false)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isResizingDock = false
+                    v.isPressed = false
+                    handle.isToolActive = false
+                    if (dragged) {
+                        InkSettings.setDockWidthDp(context, customDockWidthDp)
+                        InkSettings.setDockScale(context, dockScale)
+                        val b = wm.currentWindowMetrics.bounds
+                        val finalDp = (effectiveDockWidthPx(b.width()) / dp).roundToInt()
+                        showStatusBanner(
+                            "Bar resized (${finalDp}dp • ${(dockScale * 100f).roundToInt()}%)",
+                            "Drag ⤢ anytime • Double-tap grip to reset",
+                            durationMs = 1500L
+                        )
+                    } else if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                        val now = SystemClock.uptimeMillis()
+                        if (now - lastTapMs <= 320L) {
+                            lastTapMs = 0L
+                            v.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            resetDockSize()
+                            showStatusBanner("Bar size reset", "Auto-fit width • 100% scale", durationMs = 1200L)
+                        } else {
+                            lastTapMs = now
+                            showStatusBanner("Drag corner grip to resize bar", "Horizontal = width • Vertical = scale • Double-tap = reset", durationMs = 1600L)
+                        }
+                    }
                     true
                 }
                 else -> false
@@ -1238,9 +1455,15 @@ class DualWindowOverlayHost(
 
     private fun buildToolbar(): FrameLayout {
         val wrapper = FrameLayout(uiContext)
-        val screenWidthDp = wm.currentWindowMetrics.bounds.width() / dp
+        scalableRow1Chips.clear()
+        scalableRow2Chips.clear()
+        scalableMiniPills.clear()
+        customDockWidthDp = InkSettings.getDockWidthDp(context)
+        dockScale = InkSettings.getDockScale(context)
+        val screenBounds = wm.currentWindowMetrics.bounds
+        val screenWidthDp = screenBounds.width() / dp
         val compactDock = screenWidthDp < 420f
-        val chipSizeDp = if (compactDock) 24.5f else 29f
+        val chipSizeDp = if (compactDock) 25.5f else 29f
 
         // 1. Magnetic Edge-Snap Mini-Orb (tap to expand, long-press to toggle DRAW / SCROLL)
         miniOrbView = IconChipView(
@@ -1293,8 +1516,36 @@ class DualWindowOverlayHost(
             elevation = 18 * dp
         }
 
-        // ROW 1: Mode Pill + Core Brushes + Color + Undo + EYE (Hide Writing!) + SAVE + Orb + Close
+        fun regRow1Chip(chip: IconChipView, baseDp: Float): IconChipView {
+            scalableRow1Chips.add(chip to baseDp)
+            return chip
+        }
+        fun regRow2Chip(chip: IconChipView, baseDp: Float): IconChipView {
+            scalableRow2Chips.add(chip to baseDp)
+            return chip
+        }
+        fun regPill(pill: TextView, compact: Boolean): TextView {
+            scalableMiniPills.add(pill to compact)
+            return pill
+        }
+        fun makePinnedDivider(): View = View(uiContext).apply {
+            setBackgroundColor(0x2E94A3B8)
+            layoutParams = LinearLayout.LayoutParams((1 * dp).toInt().coerceAtLeast(1), (18 * dp).toInt()).apply {
+                marginStart = (3 * dp).toInt()
+                marginEnd = (3 * dp).toInt()
+            }
+        }
+
+        // ROW 1: Horizontally scrollable core brushes + ALWAYS-PINNED Minimize & Close on the right
         val row1 = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val row1Content = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -1308,37 +1559,37 @@ class DualWindowOverlayHost(
             }
             setOnClickListener { setCanvasTouchable(isPassthrough) }
         }
-        row1.addView(modePill)
+        row1Content.addView(modePill)
 
         val restTint = 0xFFD1D5DB.toInt()
         val mutedTint = 0xFF94A3B8.toInt()
 
-        penChip = IconChipView(uiContext, IconChipView.IconType.PEN, restTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp).apply {
+        penChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.PEN, restTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.PEN) }
-        }
-        row1.addView(penChip)
+        }, chipSizeDp)
+        row1Content.addView(penChip)
 
-        hiChip = IconChipView(uiContext, IconChipView.IconType.HIGHLIGHTER, restTint, 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
+        hiChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.HIGHLIGHTER, restTint, 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.HIGHLIGHTER) }
-        }
-        row1.addView(hiChip)
+        }, chipSizeDp)
+        row1Content.addView(hiChip)
 
-        arrowChip = IconChipView(uiContext, IconChipView.IconType.ARROW, restTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp).apply {
+        arrowChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.ARROW, restTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.ARROW) }
-        }
-        row1.addView(arrowChip)
+        }, chipSizeDp)
+        row1Content.addView(arrowChip)
 
-        eraserChip = IconChipView(uiContext, IconChipView.IconType.ERASER, restTint, 0xFFFB7185.toInt(), chipDp = chipSizeDp).apply {
+        eraserChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.ERASER, restTint, 0xFFFB7185.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.ERASER) }
-        }
-        row1.addView(eraserChip)
+        }, chipSizeDp)
+        row1Content.addView(eraserChip)
 
-        lassoChip = IconChipView(uiContext, IconChipView.IconType.LASSO, restTint, 0xFFA78BFA.toInt(), chipDp = chipSizeDp).apply {
+        lassoChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.LASSO, restTint, 0xFFA78BFA.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { selectBrush(BrushType.LASSO) }
-        }
-        row1.addView(lassoChip)
+        }, chipSizeDp)
+        row1Content.addView(lassoChip)
 
-        pasteChip = IconChipView(uiContext, IconChipView.IconType.PASTE, restTint, 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
+        pasteChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.PASTE, restTint, 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
             isToolEnabled = canvasView.hasClipboardStrokes()
             setOnClickListener {
                 if (canvasView.inkHidden) setInkHidden(false)
@@ -1349,74 +1600,110 @@ class DualWindowOverlayHost(
                     showStatusBanner("Clipboard empty", "Circle strokes with Lasso, then tap COPY")
                 }
             }
-        }
-        row1.addView(pasteChip)
+        }, chipSizeDp)
+        row1Content.addView(pasteChip)
 
-        colorChip = IconChipView(uiContext, IconChipView.IconType.COLOR_DOT, canvasView.activeColor, chipDp = chipSizeDp).apply {
+        colorChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.COLOR_DOT, canvasView.activeColor, chipDp = chipSizeDp).apply {
             setOnClickListener { setPopoverVisible(!popoverOpen) }
-        }
-        row1.addView(colorChip)
+        }, chipSizeDp)
+        row1Content.addView(colorChip)
 
-        // Promoted EYE (Hide/Show Writing) directly onto Row 1 ? monochrome at rest
-        eyeChip = IconChipView(uiContext, IconChipView.IconType.EYE_VISIBLE, restTint, 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
+        // Promoted EYE (Hide/Show Writing) directly onto Row 1
+        eyeChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.EYE_VISIBLE, restTint, 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { setInkHidden(!canvasView.inkHidden) }
-        }
-        row1.addView(eyeChip)
+        }, chipSizeDp)
+        row1Content.addView(eyeChip)
 
         // Promoted 1-Tap SAVE (Tap = Composite Shot, Long-press = Export All Pages PDF)
-        primarySaveChip = IconChipView(uiContext, IconChipView.IconType.COMPOSITE_SHOT, restTint, 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
+        primarySaveChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.COMPOSITE_SHOT, restTint, 0xFF34D399.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { triggerPrimarySave() }
             setOnLongClickListener {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 triggerExportAllPagesPdf()
                 true
             }
-        }
-        row1.addView(primarySaveChip)
+        }, chipSizeDp)
+        row1Content.addView(primarySaveChip)
 
-        val orbBtn = IconChipView(uiContext, IconChipView.IconType.COLLAPSE_ORB, mutedTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp - 1f).apply {
+        row1Scroll = HorizontalScrollView(uiContext).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(row1Content)
+        }
+        row1.addView(row1Scroll)
+        row1.addView(makePinnedDivider())
+
+        // ALWAYS-PINNED Minimize button: 1-tap = Edge Sidebar, Long-press = Floating Mini-Orb
+        val minimizeBtn = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.MINIMIZE_EDGE, restTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp - 0.5f).apply {
+            contentDescription = "Minimize bar to edge (long-press for mini-orb)"
             setOnClickListener { hideTopBarToEdge(true) }
             setOnLongClickListener {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 toggleCollapseToOrb(true)
                 true
             }
-        }
-        row1.addView(orbBtn)
+        }, chipSizeDp - 0.5f)
+        row1.addView(minimizeBtn)
 
-        val closeBtn = IconChipView(uiContext, IconChipView.IconType.CLOSE_X, mutedTint, 0xFFFB7185.toInt(), chipDp = chipSizeDp - 1f).apply {
+        val closeBtn = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.CLOSE_X, mutedTint, 0xFFFB7185.toInt(), chipDp = chipSizeDp - 0.5f).apply {
+            contentDescription = "Close InkGlass"
             setOnClickListener { onCloseRequested() }
-        }
+        }, chipSizeDp - 0.5f)
         row1.addView(closeBtn)
 
-        // ROW 2: Slim Multi-Page Notebook Strip (Prev / Page N/M / Next / + Page | Redo | Clear | Drag)
+        // ROW 2: Horizontally scrollable notebook/AI/utility strip + ALWAYS-PINNED Resize Handle
         val row2 = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding((2 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt(), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val row2Content = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
 
-        prevPageBtn = makeMiniPillBtn("\u2039", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) { prevPage() }
-        pageCounterBtn = makeMiniPillBtn("1/1", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
+        prevPageBtn = regPill(makeMiniPillBtn("‹", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) { prevPage() }, compactDock)
+        pageCounterBtn = regPill(makeMiniPillBtn("1/1", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             setPageManagerVisible(!pageManagerOpen)
-        }
-        nextPageBtn = makeMiniPillBtn("\u203A", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) { nextPage() }
-        newPageBtn = makeMiniPillBtn("+Pg", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt(), compact = compactDock) {
+        }, compactDock)
+        nextPageBtn = regPill(makeMiniPillBtn("›", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) { nextPage() }, compactDock)
+        newPageBtn = regPill(makeMiniPillBtn("+Pg", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt(), compact = compactDock) {
             addNewPage()
-        }
-        delPageRowBtn = makeMiniPillBtn("\u2212Pg", 0xFFFCA5A5.toInt(), 0x24FB7185.toInt(), 0x55FB7185.toInt(), compact = compactDock) {
+        }, compactDock)
+        delPageRowBtn = regPill(makeMiniPillBtn("−Pg", 0xFFFCA5A5.toInt(), 0x24FB7185.toInt(), 0x55FB7185.toInt(), compact = compactDock) {
             deleteCurrentPage()
-        }
+        }, compactDock)
 
-        row2.addView(prevPageBtn)
-        row2.addView(pageCounterBtn)
-        row2.addView(nextPageBtn)
-        row2.addView(newPageBtn)
-        row2.addView(delPageRowBtn)
+        row2Content.addView(prevPageBtn)
+        row2Content.addView(pageCounterBtn)
+        row2Content.addView(nextPageBtn)
+        row2Content.addView(newPageBtn)
+        row2Content.addView(delPageRowBtn)
 
-        zoomPillBtn = makeMiniPillBtn("Zoom", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
+        val row2ChipDp = if (compactDock) 22.5f else 24.5f
+        undoChip = regRow2Chip(IconChipView(uiContext, IconChipView.IconType.UNDO, restTint, chipDp = row2ChipDp).apply {
+            setOnClickListener { canvasView.undo() }
+        }, row2ChipDp)
+        row2Content.addView(undoChip)
+
+        redoChip = regRow2Chip(IconChipView(uiContext, IconChipView.IconType.REDO, mutedTint, chipDp = row2ChipDp).apply {
+            setOnClickListener { canvasView.redo() }
+        }, row2ChipDp)
+        row2Content.addView(redoChip)
+
+        val clearChip = regRow2Chip(IconChipView(uiContext, IconChipView.IconType.CLEAR_TRASH, mutedTint, 0xFFFB7185.toInt(), chipDp = row2ChipDp).apply {
+            setOnClickListener { canvasView.clearAll() }
+        }, row2ChipDp)
+        row2Content.addView(clearChip)
+
+        zoomPillBtn = regPill(makeMiniPillBtn("Zoom", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             toggleZoomBox()
-        }
+        }, compactDock)
         canvasView.autoCompactEnabled = InkSettings.isAutoCompactEnabled(uiContext)
         lateinit var fitPillBtn: TextView
         fun refreshFitPillStyle() {
@@ -1429,7 +1716,7 @@ class DualWindowOverlayHost(
                 radiusDp = 14f
             )
         }
-        fitPillBtn = makeMiniPillBtn("Fit", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
+        fitPillBtn = regPill(makeMiniPillBtn("Fit", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             val next = !canvasView.autoCompactEnabled
             canvasView.autoCompactEnabled = next
             InkSettings.setAutoCompactEnabled(uiContext, next)
@@ -1448,9 +1735,9 @@ class DualWindowOverlayHost(
                 }
                 true
             }
-        }
+        }, compactDock)
         refreshFitPillStyle()
-        aiPillBtn = makeMiniPillBtn("\u2726 AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt(), compact = compactDock) {
+        aiPillBtn = regPill(makeMiniPillBtn("✦ AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt(), compact = compactDock) {
             launchCircleToSolveAi()
         }.apply {
             setOnLongClickListener {
@@ -1458,8 +1745,8 @@ class DualWindowOverlayHost(
                 launchDirectGeminiAppHandoff()
                 true
             }
-        }
-        beamPillBtn = makeMiniPillBtn("⚡ Beam", 0xFFBAE6FD.toInt(), 0x2438BDF8.toInt(), 0x6638BDF8.toInt(), compact = compactDock) {
+        }, compactDock)
+        beamPillBtn = regPill(makeMiniPillBtn("⚡ Beam", 0xFFBAE6FD.toInt(), 0x2438BDF8.toInt(), 0x6638BDF8.toInt(), compact = compactDock) {
             onBeamPillTap()
         }.apply {
             setOnLongClickListener {
@@ -1467,55 +1754,37 @@ class DualWindowOverlayHost(
                 beamCurrentScreenOut()
                 true
             }
-        }
-        val popUpPillBtn = makeMiniPillBtn("⧉ Pop", 0xFFFDE68A.toInt(), 0x24F59E0B.toInt(), 0x66F59E0B.toInt(), compact = compactDock) {
+        }, compactDock)
+        val popUpPillBtn = regPill(makeMiniPillBtn("⧉ Pop", 0xFFFDE68A.toInt(), 0x24F59E0B.toInt(), 0x66F59E0B.toInt(), compact = compactDock) {
             PopUpLauncherOverlay.show(uiContext)
-        }
-        val ctsPillBtn = makeMiniPillBtn("\u25CE CTS", 0xFFBAE6FD.toInt(), 0x2438BDF8.toInt(), 0x6638BDF8.toInt(), compact = compactDock) {
+        }, compactDock)
+        val ctsPillBtn = regPill(makeMiniPillBtn("◎ CTS", 0xFFBAE6FD.toInt(), 0x2438BDF8.toInt(), 0x6638BDF8.toInt(), compact = compactDock) {
             setPopoverVisible(false)
             setPageManagerVisible(false)
             CircleToSearchTrigger.launch(uiContext)
-        }
-        row2.addView(zoomPillBtn)
-        row2.addView(fitPillBtn)
-        row2.addView(aiPillBtn)
-        row2.addView(ctsPillBtn)
-        row2.addView(beamPillBtn)
-        row2.addView(popUpPillBtn)
+        }, compactDock)
+        row2Content.addView(zoomPillBtn)
+        row2Content.addView(fitPillBtn)
+        row2Content.addView(aiPillBtn)
+        row2Content.addView(ctsPillBtn)
+        row2Content.addView(beamPillBtn)
+        row2Content.addView(popUpPillBtn)
 
-        // Flexible spacer
-        row2.addView(View(uiContext).apply {
-            layoutParams = LinearLayout.LayoutParams(((if (compactDock) 2 else 8) * dp).toInt(), 1)
-        })
-
-        val row2ChipDp = if (compactDock) 21.5f else 24f
-        undoChip = IconChipView(uiContext, IconChipView.IconType.UNDO, restTint, chipDp = row2ChipDp).apply {
-            setOnClickListener { canvasView.undo() }
+        row2Scroll = HorizontalScrollView(uiContext).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(row2Content)
         }
-        row2.addView(undoChip)
+        row2.addView(row2Scroll)
+        row2.addView(makePinnedDivider())
 
-        redoChip = IconChipView(uiContext, IconChipView.IconType.REDO, mutedTint, chipDp = row2ChipDp).apply {
-            setOnClickListener { canvasView.redo() }
-        }
-        row2.addView(redoChip)
-
-        val clearChip = IconChipView(uiContext, IconChipView.IconType.CLEAR_TRASH, mutedTint, 0xFFFB7185.toInt(), chipDp = row2ChipDp).apply {
-            setOnClickListener { canvasView.clearAll() }
-        }
-        row2.addView(clearChip)
-
-        val hideBarBtn = makeMiniPillBtn("Hide", mutedTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
-            hideTopBarToEdge(true)
-        }
-        row2.addView(hideBarBtn)
-
-        val dragHint = TextView(uiContext).apply {
-            text = "\u2261"
-            textSize = 13f
-            setTextColor(0xFF64748B.toInt())
-            setPadding((4 * dp).toInt(), 0, (2 * dp).toInt(), 0)
-        }
-        row2.addView(dragHint)
+        // ALWAYS-PINNED Free-Form Resize Handle: drag horizontally = width, vertically = scale, double-tap = reset
+        dockResizeHandle = regRow2Chip(IconChipView(uiContext, IconChipView.IconType.RESIZE_HANDLE, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt(), chipDp = row2ChipDp).apply {
+            contentDescription = "Resize floating bar (drag to resize, double-tap to reset)"
+        }, row2ChipDp)
+        attachDockResizeListener(dockResizeHandle)
+        row2.addView(dockResizeHandle)
 
         // 3. On-Demand Style & Edge Studio Popover
         popoverContainer = LinearLayout(uiContext).apply {
@@ -1584,6 +1853,20 @@ class DualWindowOverlayHost(
             livePreview.invalidate()
         }
         popoverContainer.addView(makeSliderRow("OPACITY", opacitySlider, opacityValueLabel))
+
+        barScaleValueLabel = makeSliderValueLabel().apply {
+            text = "${(dockScale * 100f).roundToInt()}%"
+        }
+        barScaleSlider = InkSliderView(uiContext, 0.75f, 1.40f, dockScale, ObsidianGlass.ACCENT_ICE) { v ->
+            setDockSize(customDockWidthDp, v, persist = true)
+        }
+        val barSizeRow = makeSliderRow("BAR", barScaleSlider, barScaleValueLabel).apply {
+            addView(makeMiniPillBtn("Reset", 0xFFBAE6FD.toInt(), 0x1F38BDF8.toInt(), 0x4438BDF8.toInt(), compact = true) {
+                resetDockSize()
+                showStatusBanner("Bar size reset", "Auto-fit width \u2022 100% scale", durationMs = 1200L)
+            })
+        }
+        popoverContainer.addView(barSizeRow)
 
         // Edge Tools Row (Fountain, Laser, Spotlight, Redact, Step Callout, Fade 2.6s, App-Pin, Cutout)
         val edgeRow = LinearLayout(uiContext).apply {
@@ -1758,9 +2041,16 @@ class DualWindowOverlayHost(
         fullDockLayout.addView(popoverContainer)
         fullDockLayout.addView(pageManagerContainer)
 
-        wrapper.addView(fullDockLayout)
+        wrapper.addView(
+            fullDockLayout,
+            FrameLayout.LayoutParams(
+                effectiveDockWidthPx(screenBounds.width()),
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
         wrapper.addView(miniOrbView)
         wrapper.addView(edgePeekView)
+        applyDockScaleAndWidth(boundsWOverride = screenBounds.width())
         return wrapper
     }
 
@@ -2011,7 +2301,7 @@ class DualWindowOverlayHost(
         }
     }
 
-    private fun showStatusBanner(title: String, subtitle: String = "InkGlass v11.1", durationMs: Long? = null) {
+    private fun showStatusBanner(title: String, subtitle: String = "InkGlass", durationMs: Long? = null) {
         showCaptureHud(
             result = ExportResult(ok = true, title = title, subtitle = subtitle, contentUri = null),
             durationMs = durationMs
@@ -2498,9 +2788,14 @@ class DualWindowOverlayHost(
         val captureFn = onAiCaptureRequest
         if (captureFn != null) {
             toolbarView.visibility = View.INVISIBLE
+            val restoreToolbar = Runnable {
+                if (isAttached && !sensitiveYieldActive) toolbarView.visibility = View.VISIBLE
+            }
+            handler.postDelayed(restoreToolbar, 2500L)
             handler.postDelayed({
                 captureFn.invoke { captured ->
-                    handler.post { toolbarView.visibility = View.VISIBLE }
+                    handler.removeCallbacks(restoreToolbar)
+                    handler.post(restoreToolbar)
                     val composed = captured.copy(Bitmap.Config.ARGB_8888, true)
                     val c = Canvas(composed)
                     canvasView.renderStrokesToCanvas(c, canvasView.getStrokesSnapshot())

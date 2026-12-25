@@ -17,8 +17,18 @@ class IconChipView(
     var icon: IconType,
     var tintColor: Int = 0xFFE2E8F0.toInt(),
     var accentColor: Int = 0xFF38BDF8.toInt(),
-    private val chipDp: Float = 29f
+    chipDp: Float = 29f
 ) : View(context) {
+
+    var chipDp: Float = chipDp
+        set(value) {
+            val clamped = value.coerceIn(16f, 52f)
+            if (field != clamped) {
+                field = clamped
+                requestLayout()
+                invalidate()
+            }
+        }
 
     enum class IconType {
         DRAG_GRIP,
@@ -51,6 +61,8 @@ class IconChipView(
         CUTOUT_CROP,
         LASSO,
         PASTE,
+        MINIMIZE_EDGE,
+        RESIZE_HANDLE,
         CLOSE_X
     }
 
@@ -376,6 +388,20 @@ class IconChipView(
                 canvas.drawRoundRect(clip, r * 0.10f, r * 0.10f, fillPaint)
                 canvas.drawLine(cx - r * 0.24f, cy + r * 0.06f, cx + r * 0.24f, cy + r * 0.06f, strokePaint)
                 canvas.drawLine(cx - r * 0.24f, cy + r * 0.34f, cx + r * 0.14f, cy + r * 0.34f, strokePaint)
+            }
+            IconType.MINIMIZE_EDGE -> {
+                // Crisp horizontal minimize bar + right-edge dock rail
+                canvas.drawLine(cx - u * 0.72f, cy + u * 0.15f, cx + u * 0.30f, cy + u * 0.15f, strokePaint)
+                canvas.drawLine(cx + u * 0.72f, cy - u * 0.55f, cx + u * 0.72f, cy + u * 0.55f, strokePaint)
+            }
+            IconType.RESIZE_HANDLE -> {
+                // Classic 3-ridge diagonal resize corner grip
+                val oldW = strokePaint.strokeWidth
+                strokePaint.strokeWidth = 1.45f * dp
+                canvas.drawLine(cx - u * 0.65f, cy + u * 0.65f, cx + u * 0.65f, cy - u * 0.65f, strokePaint)
+                canvas.drawLine(cx - u * 0.12f, cy + u * 0.68f, cx + u * 0.68f, cy - u * 0.12f, strokePaint)
+                canvas.drawLine(cx + u * 0.35f, cy + u * 0.68f, cx + u * 0.68f, cy + u * 0.35f, strokePaint)
+                strokePaint.strokeWidth = oldW
             }
             IconType.CLOSE_X -> {
                 val d = u * 0.56f

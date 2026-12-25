@@ -612,4 +612,47 @@ class InkGlassLiveSkiaQaTest {
         host.detach()
     }
 
+
+    @Test
+    fun v135ResizableFloatingBarAndPersistenceWork() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        InkSettings.resetDockSize(activity)
+        val host = DualWindowOverlayHost(
+            context = activity,
+            windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            stylusSplitCapable = false,
+            onCompositeScreenshotRequest = null,
+            onPassthroughModeChanged = null,
+            onCloseRequested = {}
+        )
+        host.attach(startInGlassPad = false)
+
+        // Resize narrower & scale up -> persists in InkSettings
+        host.setDockSize(widthDp = 240f, scale = 1.25f, persist = true)
+        assertEquals(240f, host.customDockWidthDp, 0.5f)
+        assertEquals(1.25f, host.dockScale, 0.01f)
+        assertEquals(240f, InkSettings.getDockWidthDp(activity), 0.5f)
+        assertEquals(1.25f, InkSettings.getDockScale(activity), 0.01f)
+
+        // Resize wide in landscape -> rotating to 720px portrait must clamp safely inside screen width
+        host.setDockSize(widthDp = 620f, scale = 1.15f, persist = true)
+        host.reclampForBounds(720, 1280)
+        val clampedPx = host.effectiveDockWidthPx(720)
+        assertTrue("Resized bar ($clampedPx px) must clamp inside 720px portrait width", clampedPx <= 720 - 12)
+
+        // Minimize to Edge Bar and restore -> keeps custom scale & clamps safely
+        host.hideTopBarToEdge(true)
+        assertTrue(host.isDockedEdgePeek)
+        host.hideTopBarToEdge(false)
+        assertFalse(host.isDockedEdgePeek)
+        assertEquals(1.15f, host.dockScale, 0.01f)
+
+        // Reset restores defaults
+        host.resetDockSize()
+        assertEquals(0f, host.customDockWidthDp, 0.01f)
+        assertEquals(1.0f, host.dockScale, 0.01f)
+        assertEquals(0f, InkSettings.getDockWidthDp(activity), 0.01f)
+
+        host.detach()
+    }
 }

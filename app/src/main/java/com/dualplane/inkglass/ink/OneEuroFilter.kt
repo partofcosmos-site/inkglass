@@ -27,6 +27,11 @@ class OneEuroFilter(
         beta = 0.045f
     }
 
+    fun configureForCapacitivePen() {
+        minCutoff = 2.6f
+        beta = 0.055f
+    }
+
     fun reset() {
         tPrevNs = -1L
         dxPrev = 0f

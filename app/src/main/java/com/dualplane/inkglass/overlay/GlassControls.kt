@@ -122,13 +122,24 @@ class ScrollDrawPillView(context: Context) : View(context) {
         textAlign = Paint.Align.LEFT
     }
 
+    var uiScale: Float = 1.0f
+        set(value) {
+            val clamped = value.coerceIn(0.75f, 1.40f)
+            if (field != clamped) {
+                field = clamped
+                textPaint.textSize = 10.2f * dp * clamped
+                requestLayout()
+                invalidate()
+            }
+        }
+
     init {
         isClickable = true
         isFocusable = false
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension((64 * dp).toInt(), (28 * dp).toInt())
+        setMeasuredDimension((64f * dp * uiScale).roundToInt(), (28f * dp * uiScale).roundToInt())
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -136,6 +147,7 @@ class ScrollDrawPillView(context: Context) : View(context) {
         val h = height.toFloat()
         val r = h * 0.5f
         val col = mode.color
+        val s = uiScale
 
         rect.set(1f * dp, 1f * dp, w - 1f * dp, h - 1f * dp)
         canvas.drawRoundRect(rect, r, r, basePaint)
@@ -146,14 +158,14 @@ class ScrollDrawPillView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, r, r, strokePaint)
 
         dotPaint.color = col
-        val dotX = 11.5f * dp
+        val dotX = 11.5f * dp * s
         val cy = h * 0.5f
-        canvas.drawCircle(dotX, cy, 3.1f * dp, dotPaint)
+        canvas.drawCircle(dotX, cy, 3.1f * dp * s, dotPaint)
 
         textPaint.color = col
         val fm = textPaint.fontMetrics
         val textY = cy - (fm.ascent + fm.descent) * 0.5f
-        canvas.drawText(mode.label, dotX + 6.5f * dp, textY, textPaint)
+        canvas.drawText(mode.label, dotX + 6.5f * dp * s, textY, textPaint)
     }
 }
 
