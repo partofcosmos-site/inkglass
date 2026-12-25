@@ -27,24 +27,25 @@ import kotlin.math.sin
  * and smooth 120Hz tactile press feedback.
  */
 object ObsidianGlass {
-    const val BG_DEEP = 0xFF0B0D12.toInt()
-    const val BG_SURFACE = 0xFF131720.toInt()
-    const val BG_ELEVATED = 0xFF1B212E.toInt()
-    const val BG_GLASS_PANEL = 0xF50B0D12.toInt()
-    const val BG_GLASS_DOCK = 0xF00B0D12.toInt()
+    // InkGlass v14.0.0 — Neutral Matte Graphite Ramp (zero blue-slate tint, zero neon slop)
+    const val BG_DEEP = 0xFF0D0D0F.toInt()
+    const val BG_SURFACE = 0xFF141417.toInt()
+    const val BG_ELEVATED = 0xFF1C1C20.toInt()
+    const val BG_GLASS_PANEL = 0xF5111114.toInt()
+    const val BG_GLASS_DOCK = 0xF2111114.toInt()
 
-    const val BORDER_SUBTLE = 0x24FFFFFF
-    const val BORDER_SPECULAR = 0x44FFFFFF
+    const val BORDER_SUBTLE = 0x18FFFFFF
+    const val BORDER_SPECULAR = 0x2AFFFFFF
 
-    const val ACCENT_ICE = 0xFF38BDF8.toInt()
-    const val ACCENT_ICE_DEEP = 0xFF0EA5E9.toInt()
-    const val SEMANTIC_EMERALD = 0xFF34D399.toInt()
-    const val SEMANTIC_AMBER = 0xFFF59E0B.toInt()
-    const val SEMANTIC_CORAL = 0xFFF43F5E.toInt()
+    const val ACCENT_ICE = 0xFFF4F4F5.toInt()
+    const val ACCENT_ICE_DEEP = 0xFFD4D4D8.toInt()
+    const val SEMANTIC_EMERALD = 0xFF22C55E.toInt()
+    const val SEMANTIC_AMBER = 0xFFEAB308.toInt()
+    const val SEMANTIC_CORAL = 0xFFEF4444.toInt()
 
-    const val TEXT_PRIMARY = 0xFFF8FAFC.toInt()
-    const val TEXT_SECONDARY = 0xFFCBD5E1.toInt()
-    const val TEXT_MUTED = 0xFF94A3B8.toInt()
+    const val TEXT_PRIMARY = 0xFFF4F4F5.toInt()
+    const val TEXT_SECONDARY = 0xFFA1A1AA.toInt()
+    const val TEXT_MUTED = 0xFF71717A.toInt()
 
     fun surface(
         dp: Float,
@@ -60,22 +61,13 @@ object ObsidianGlass {
         }
     }
 
-    fun attachTactilePress(view: View, ripple: Int = 0x2638BDF8, radiusDp: Float = 14f) {
+    fun attachTactilePress(view: View, ripple: Int = 0x1FFFFFFF, radiusDp: Float = 14f) {
         val dp = view.resources.displayMetrics.density
         val mask = GradientDrawable().apply {
             cornerRadius = radiusDp * dp
             setColor(Color.WHITE)
         }
         view.foreground = RippleDrawable(ColorStateList.valueOf(ripple), null, mask)
-        view.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN ->
-                    v.animate().scaleX(0.965f).scaleY(0.965f).setDuration(65).start()
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
-            }
-            false
-        }
     }
 }
 
@@ -88,18 +80,15 @@ object ObsidianGlass {
 class ScrollDrawPillView(context: Context) : View(context) {
 
     enum class Mode(val label: String, val color: Int) {
-        DRAW("DRAW", ObsidianGlass.SEMANTIC_EMERALD),
-        SCROLL("SCROLL", ObsidianGlass.SEMANTIC_AMBER),
-        SPEN_SPLIT("S PEN", ObsidianGlass.ACCENT_ICE)
+        DRAW("Draw", ObsidianGlass.SEMANTIC_EMERALD),
+        SCROLL("Scroll", ObsidianGlass.SEMANTIC_AMBER),
+        SPEN_SPLIT("S Pen", ObsidianGlass.ACCENT_ICE)
     }
 
     var mode: Mode = Mode.DRAW
         set(value) {
             if (field != value) {
                 field = value
-                animate().scaleX(0.92f).scaleY(0.92f).setDuration(60).withEndAction {
-                    animate().scaleX(1f).scaleY(1f).setDuration(110).start()
-                }.start()
             }
             invalidate()
         }

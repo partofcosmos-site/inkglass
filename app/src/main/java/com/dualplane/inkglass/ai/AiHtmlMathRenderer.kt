@@ -25,12 +25,12 @@ object AiHtmlMathRenderer {
   html, body {
     margin: 0;
     padding: 0;
-    background: #0B0D12;
-    color: #E2E8F0;
+    background: #0D0D0F;
+    color: #E4E4E7;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-size: 14.2px;
-    line-height: 1.60;
-    letter-spacing: -0.004em;
+    line-height: 1.62;
+    letter-spacing: -0.005em;
     text-rendering: optimizeLegibility;
     word-wrap: break-word;
     overflow-wrap: anywhere;
@@ -38,54 +38,60 @@ object AiHtmlMathRenderer {
   #content {
     padding: 4px 4px 12px 2px;
   }
+  a {
+    color: #F4F4F5;
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 255, 255, 0.32);
+    text-underline-offset: 2px;
+  }
   h1, h2, h3, h4 {
     margin: 12px 0 6px 0;
     font-weight: 600;
     line-height: 1.32;
-    color: #F8FAFC;
+    color: #F4F4F5;
   }
   h1, h2 {
-    font-size: 15.6px;
+    font-size: 15.4px;
     padding-bottom: 4px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
-  h3, h4 { color: #CBD5E1; font-size: 14.4px; }
+  h3, h4 { color: #D4D4D8; font-size: 14.0px; }
   p { margin: 6px 0; }
-  strong { color: #F8FAFC; font-weight: 650; }
-  em { color: #CBD5E1; font-style: italic; }
+  strong { color: #FAFAFA; font-weight: 650; }
+  em { color: #D4D4D8; font-style: italic; }
   ul, ol { margin: 6px 0 8px 0; padding-left: 20px; }
   li { margin: 4px 0; }
-  li::marker { color: #38BDF8; font-weight: 600; }
+  li::marker { color: #71717A; font-weight: 600; }
   blockquote {
     margin: 8px 0;
     padding: 6px 12px;
-    border-left: 2.5px solid #38BDF8;
+    border-left: 2px solid rgba(255, 255, 255, 0.28);
     background: rgba(255, 255, 255, 0.03);
-    border-radius: 0 10px 10px 0;
-    color: #CBD5E1;
+    border-radius: 0 8px 8px 0;
+    color: #D4D4D8;
   }
   code {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 12.2px;
-    background: rgba(56, 189, 248, 0.10);
-    border: 1px solid rgba(56, 189, 248, 0.18);
-    color: #7DD3FC;
+    background: #1C1C20;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #F4F4F5;
     padding: 1px 5px;
-    border-radius: 6px;
+    border-radius: 5px;
   }
   pre {
     margin: 8px 0;
     padding: 10px 12px;
-    background: #131720;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 11px;
+    background: #141417;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 9px;
     overflow-x: auto;
   }
   pre code {
     background: transparent;
     border: none;
     padding: 0;
-    color: #E2E8F0;
+    color: #E4E4E7;
     font-size: 12.1px;
     line-height: 1.5;
   }
@@ -97,16 +103,16 @@ object AiHtmlMathRenderer {
     font-variant-numeric: tabular-nums;
     display: block;
     overflow-x: auto;
-    border-radius: 10px;
+    border-radius: 8px;
   }
   th, td {
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     padding: 6px 9px;
     text-align: left;
   }
   th {
-    background: #131720;
-    color: #F8FAFC;
+    background: #141417;
+    color: #F4F4F5;
     font-weight: 600;
   }
   tbody tr:nth-child(even) {
@@ -115,16 +121,16 @@ object AiHtmlMathRenderer {
   .katex-display {
     margin: 10px 0 !important;
     padding: 9px 12px;
-    background: #131720;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-left: 2.5px solid #38BDF8;
-    border-radius: 10px;
+    background: #141417;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left: 2px solid rgba(255, 255, 255, 0.28);
+    border-radius: 8px;
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
   }
   .katex {
-    color: #F8FAFC;
+    color: #FAFAFA;
     font-size: 1.06em;
   }
   /* Offline CSS Math Fallback */
@@ -133,10 +139,10 @@ object AiHtmlMathRenderer {
     text-align: center;
     margin: 10px 0;
     padding: 9px 12px;
-    background: #131720;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-left: 2.5px solid #38BDF8;
-    border-radius: 10px;
+    background: #141417;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left: 2px solid rgba(255, 255, 255, 0.28);
+    border-radius: 8px;
     overflow-x: auto;
     font-family: "Times New Roman", Georgia, serif;
     font-size: 15.2px;
@@ -144,7 +150,7 @@ object AiHtmlMathRenderer {
   .m-inl {
     font-family: "Times New Roman", Georgia, serif;
     font-size: 14.6px;
-    color: #F8FAFC;
+    color: #FAFAFA;
   }
   .m-frac {
     display: inline-flex;

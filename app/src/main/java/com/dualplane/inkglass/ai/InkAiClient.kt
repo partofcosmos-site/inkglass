@@ -41,28 +41,13 @@ object InkAiClient {
         val maxOutputTokens: Int,
         val gatewayModels: List<String>,
         val fallbackModels: List<String>,
-        val directOnly: Boolean = false
+        val directOnly: Boolean = false,
+        val useGoogleSearch: Boolean = false
     ) {
-        NEON(
-            label = "\u2726 G4 Neon",
-            subtitle = "Gemini 4 Neon (Default)",
-            accentColor = 0xFF38BDF8.toInt(),
-            thinkingBudget = 2048,
-            maxOutputTokens = 6144,
-            gatewayModels = listOf(
-                "openrouter/google/gemini-4-neon",
-                "openrouter/google/gemini-4-hydrogen"
-            ),
-            fallbackModels = listOf(
-                "gemini-3-flash-preview",
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite"
-            )
-        ),
         FAST(
-            label = "\u26A1 G4 Hydro",
-            subtitle = "Fastest (~2s TTFT)",
-            accentColor = 0xFF34D399.toInt(),
+            label = "Fast",
+            subtitle = "Instant answers (~1.5s)",
+            accentColor = 0xFFA1A1AA.toInt(),
             thinkingBudget = 0,
             maxOutputTokens = 4096,
             gatewayModels = listOf(
@@ -75,58 +60,27 @@ object InkAiClient {
                 "gemini-3-flash-preview"
             )
         ),
-        DEEP(
-            label = "\uD83E\uDDE0 G4 Carbon",
-            subtitle = "Deep Math & Physics",
-            accentColor = 0xFFA78BFA.toInt(),
-            thinkingBudget = 4096,
-            maxOutputTokens = 8192,
-            gatewayModels = listOf(
-                "openrouter/google/gemini-4-carbon",
-                "openrouter/google/gemini-4-neon"
-            ),
-            fallbackModels = listOf(
-                "gemini-3-flash-preview",
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite"
-            )
-        ),
-        VISION(
-            label = "\uD83D\uDC41 Vision",
-            subtitle = "OmniRoute Best Vision",
-            accentColor = 0xFFF59E0B.toInt(),
-            thinkingBudget = 1024,
+        BALANCED(
+            label = "Balanced",
+            subtitle = "Default vision & reasoning",
+            accentColor = 0xFFF4F4F5.toInt(),
+            thinkingBudget = 2048,
             maxOutputTokens = 6144,
             gatewayModels = listOf(
                 "openrouter/google/gemini-4-neon",
-                "openrouter/google/gemini-4-carbon",
                 "openrouter/google/gemini-4-hydrogen"
             ),
             fallbackModels = listOf(
                 "gemini-3-flash-preview",
-                "gemini-3.5-flash-lite"
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite"
             )
         ),
-        CODING(
-            label = "\uD83D\uDCBB Coding",
-            subtitle = "OmniRoute Best Coding",
-            accentColor = 0xFF22D3EE.toInt(),
-            thinkingBudget = 2048,
-            maxOutputTokens = 6144,
-            gatewayModels = listOf(
-                "openrouter/google/gemini-4-carbon",
-                "openrouter/google/gemini-4-neon"
-            ),
-            fallbackModels = listOf(
-                "gemini-3-flash-preview",
-                "gemini-3.5-flash-lite"
-            )
-        ),
-        REASONING(
-            label = "\uD83C\uDFAF Reason",
-            subtitle = "OmniRoute Pro Reasoning",
-            accentColor = 0xFFF472B6.toInt(),
-            thinkingBudget = 4096,
+        DEEP(
+            label = "Deep Work",
+            subtitle = "First-principles derivation & self-check",
+            accentColor = 0xFFE4E4E7.toInt(),
+            thinkingBudget = 8192,
             maxOutputTokens = 8192,
             gatewayModels = listOf(
                 "openrouter/google/gemini-4-carbon",
@@ -138,19 +92,20 @@ object InkAiClient {
                 "gemini-3.1-flash-lite"
             )
         ),
-        DIRECT(
-            label = "\uD83D\uDD11 Direct",
-            subtitle = "Direct Gemini API (5G/Offline PC)",
-            accentColor = 0xFFFBBF24.toInt(),
-            thinkingBudget = 1024,
-            maxOutputTokens = 6144,
+        RESEARCH(
+            label = "Deep Research",
+            subtitle = "Live Google Search grounding & citations",
+            accentColor = 0xFF22C55E.toInt(),
+            thinkingBudget = 6144,
+            maxOutputTokens = 8192,
             gatewayModels = emptyList(),
             fallbackModels = listOf(
                 "gemini-3-flash-preview",
                 "gemini-3.5-flash-lite",
                 "gemini-3.1-flash-lite"
             ),
-            directOnly = true
+            directOnly = true,
+            useGoogleSearch = true
         );
 
         fun next(): BrainTier {
@@ -159,8 +114,12 @@ object InkAiClient {
         }
 
         companion object {
-            fun fromName(name: String): BrainTier =
-                entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: NEON
+            fun fromName(name: String): BrainTier = when (name.uppercase()) {
+                "FAST", "DIRECT" -> FAST
+                "DEEP", "REASONING" -> DEEP
+                "RESEARCH" -> RESEARCH
+                else -> BALANCED
+            }
         }
     }
 
@@ -192,14 +151,19 @@ object InkAiClient {
 
     private fun buildSystemPrompt(tier: BrainTier): String {
         val rigor = when (tier) {
-            BrainTier.DEEP, BrainTier.NEON, BrainTier.REASONING ->
+            BrainTier.DEEP ->
+                "Work from first principles. Derive every step cleanly, verify signs, units, dimensional consistency, and boundary/edge cases before writing the final result, and note any hidden assumption or trap. "
+            BrainTier.RESEARCH ->
+                "Use live Google Search grounding to verify facts, numbers, dates, papers, or technical claims visible on screen. Distinguish confirmed facts from unverified claims and cite exact figures cleanly. "
+            BrainTier.BALANCED ->
                 "Double-check every algebraic sign, unit, edge case, and calculation before outputting your final answer. "
-            BrainTier.FAST, BrainTier.VISION, BrainTier.CODING, BrainTier.DIRECT ->
+            BrainTier.FAST ->
                 "Be ultra-crisp, accurate, and direct. "
         }
-        return "You are InkGlass AI, a sharp visual assistant overlaid on the user's Android screen. " +
+        return "You are InkGlass AI, a precision visual assistant overlaid on the user's Android screen. " +
             "Examine ONLY what is actually visible, circled, underlined, or handwritten in the screenshot. " +
             "NEVER hallucinate a problem if none is visible — address the exact text, equation, code, diagram, or UI on screen. " +
+            "Zero filler openers, zero sycophancy, zero generic disclaimers. " +
             rigor +
             "Lead immediately with the direct answer or core takeaway, then concise numbered steps. " +
             "Format math with clean LaTeX (\$...\$ inline, \$\$...\$\$ display) and Markdown (**bold**, bullets, compact tables) for KaTeX."
@@ -219,7 +183,7 @@ object InkAiClient {
         }
     }
 
-    fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1440, quality: Int = 84): String {
+    fun downscaleAndEncodeJpeg(bitmap: Bitmap, maxEdge: Int = 1600, quality: Int = 88): String {
         val w = bitmap.width
         val h = bitmap.height
         val longest = max(w, h)
@@ -247,7 +211,9 @@ object InkAiClient {
         context: Context,
         compositeBitmap: Bitmap,
         userPrompt: String,
-        tier: BrainTier = BrainTier.NEON,
+        tier: BrainTier = BrainTier.BALANCED,
+        history: List<Pair<String, String>> = emptyList(),
+        onThinking: ((status: String) -> Unit)? = null,
         onDelta: (delta: String, fullRawText: String) -> Unit,
         onComplete: (fullRawText: String, modelUsed: String) -> Unit,
         onError: (message: String) -> Unit
@@ -301,7 +267,9 @@ object InkAiClient {
                                 tier = tier,
                                 b64Jpeg = b64Jpeg,
                                 prompt = userPrompt,
+                                history = history,
                                 handle = handle,
+                                onThinking = onThinking,
                                 onDelta = onDelta,
                                 onComplete = onComplete
                             )
@@ -570,7 +538,9 @@ object InkAiClient {
         tier: BrainTier,
         b64Jpeg: String,
         prompt: String,
+        history: List<Pair<String, String>>,
         handle: StreamHandle,
+        onThinking: ((String) -> Unit)?,
         onDelta: (String, String) -> Unit,
         onComplete: (String, String) -> Unit
     ): String? {
@@ -579,18 +549,16 @@ object InkAiClient {
             val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 6_000
-                readTimeout = 18_000
+                connectTimeout = 8_000
+                readTimeout = 45_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
             handle.activeConn = conn
 
-            val body = JSONObject().apply {
-                put("systemInstruction", JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-                })
-                put("contents", JSONArray().put(JSONObject().apply {
+            val contentsArr = JSONArray()
+            if (history.isEmpty()) {
+                contentsArr.put(JSONObject().apply {
                     put("role", "user")
                     put("parts", JSONArray().apply {
                         put(JSONObject().put("inlineData", JSONObject().apply {
@@ -599,9 +567,42 @@ object InkAiClient {
                         }))
                         put(JSONObject().put("text", prompt))
                     })
-                }))
+                })
+            } else {
+                history.takeLast(4).forEachIndexed { idx, (uMsg, mMsg) ->
+                    contentsArr.put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().apply {
+                            if (idx == 0) {
+                                put(JSONObject().put("inlineData", JSONObject().apply {
+                                    put("mimeType", "image/jpeg")
+                                    put("data", b64Jpeg)
+                                }))
+                            }
+                            put(JSONObject().put("text", uMsg))
+                        })
+                    })
+                    contentsArr.put(JSONObject().apply {
+                        put("role", "model")
+                        put("parts", JSONArray().put(JSONObject().put("text", mMsg.take(2400))))
+                    })
+                }
+                contentsArr.put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                })
+            }
+
+            val body = JSONObject().apply {
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                })
+                put("contents", contentsArr)
+                if (tier.useGoogleSearch && !model.contains("lite")) {
+                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                }
                 put("generationConfig", JSONObject().apply {
-                    put("temperature", 0.2)
+                    put("temperature", if (tier == BrainTier.DEEP || tier == BrainTier.RESEARCH) 0.15 else 0.2)
                     put("maxOutputTokens", tier.maxOutputTokens)
                     if (tier.thinkingBudget > 0 && !model.contains("lite")) {
                         put("thinkingConfig", JSONObject().apply {
@@ -624,6 +625,8 @@ object InkAiClient {
             }
 
             val full = StringBuilder()
+            val sources = LinkedHashMap<String, String>()
+            var notifiedThinking = false
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null && !handle.cancelled) {
@@ -631,6 +634,35 @@ object InkAiClient {
                     if (!trimmed.startsWith("data:")) continue
                     val data = trimmed.removePrefix("data:").trim()
                     if (data.isEmpty() || data == "[DONE]") continue
+
+                    runCatching {
+                        val obj = JSONObject(data)
+                        val c0 = obj.optJSONArray("candidates")?.optJSONObject(0)
+                        val parts = c0?.optJSONObject("content")?.optJSONArray("parts")
+                        if (!notifiedThinking && parts != null) {
+                            for (i in 0 until parts.length()) {
+                                if (parts.optJSONObject(i)?.optBoolean("thought", false) == true) {
+                                    notifiedThinking = true
+                                    val msg = if (tier.useGoogleSearch) "Searching & reasoning\u2026" else "Reasoning\u2026"
+                                    mainHandler.post { if (!handle.cancelled) onThinking?.invoke(msg) }
+                                    break
+                                }
+                            }
+                        }
+                        val gm = c0?.optJSONObject("groundingMetadata")
+                        val chunks = gm?.optJSONArray("groundingChunks")
+                        if (chunks != null) {
+                            for (i in 0 until chunks.length()) {
+                                val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                                val uri = web.optString("uri", "").trim()
+                                val title = web.optString("title", "").trim().ifBlank { uri }
+                                if (uri.isNotEmpty() && !sources.containsKey(uri)) {
+                                    sources[uri] = title
+                                }
+                            }
+                        }
+                    }
+
                     val chunk = extractTextChunk(data)
                     if (chunk.isNotEmpty()) {
                         full.append(chunk)
@@ -642,11 +674,21 @@ object InkAiClient {
             conn.disconnect()
             handle.activeConn = null
             if (!handle.cancelled) {
-                val finalSnap = full.toString().trim()
+                var finalSnap = full.toString().trim()
                 if (finalSnap.isEmpty()) {
                     return "Empty response from $model"
                 }
-                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, "Direct \u00B7 $model") }
+                if (sources.isNotEmpty()) {
+                    val srcBlock = buildString {
+                        append("\n\n### Sources\n")
+                        sources.entries.take(6).forEachIndexed { idx, (uri, title) ->
+                            append("${idx + 1}. [$title]($uri)\n")
+                        }
+                    }
+                    finalSnap += srcBlock
+                }
+                val suffix = if (sources.isNotEmpty()) " \u00B7 ${sources.size} sources" else ""
+                mainHandler.post { if (!handle.cancelled) onComplete(finalSnap, "Direct \u00B7 $model$suffix") }
             }
             null
         } catch (t: Throwable) {

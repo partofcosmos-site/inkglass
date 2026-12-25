@@ -82,14 +82,30 @@ class AiResultSheetView(
         StudioMode(
             id = "solve",
             label = "Solve",
-            accentColor = 0xFF38BDF8.toInt(),
+            accentColor = 0xFFF4F4F5.toInt(),
             prompt = "Look directly at what is circled, highlighted, or written on this screen (or the main visible content). " +
                 "Give the direct answer immediately, then clean concise steps. Never invent content not on screen."
         ),
         StudioMode(
+            id = "deep",
+            label = "Deep Work",
+            accentColor = 0xFFF4F4F5.toInt(),
+            prompt = "Perform a rigorous first-principles Deep Work analysis of what is on this screen. " +
+                "1) State the final result or verdict upfront. " +
+                "2) Derive every step cleanly with full mathematical/logical rigor, dimensional/sign checks, and boundary cases. " +
+                "3) Flag any hidden trap, counterexample, or alternative method."
+        ),
+        StudioMode(
+            id = "research",
+            label = "Research",
+            accentColor = 0xFF22C55E.toInt(),
+            prompt = "Run a live-grounded Deep Research check on the topic, claim, paper, product, or problem visible on this screen. " +
+                "Verify exact facts, dates, figures, or current specs via Google Search, synthesize key findings cleanly, and flag anything outdated or disputed."
+        ),
+        StudioMode(
             id = "grade",
             label = "Check Ink",
-            accentColor = 0xFFFB7185.toInt(),
+            accentColor = 0xFFF4F4F5.toInt(),
             prompt = "Inspect my handwritten steps on this screen. " +
                 "1) State clearly: Correct, Almost, or Mistake Found. " +
                 "2) Point out the exact line/sign/unit error if any. " +
@@ -98,19 +114,13 @@ class AiResultSheetView(
         StudioMode(
             id = "explain",
             label = "Explain",
-            accentColor = 0xFFA78BFA.toInt(),
+            accentColor = 0xFFF4F4F5.toInt(),
             prompt = "Explain the core concept, formula, or diagram visible on this screen with crisp intuition, key takeaways, and zero fluff."
-        ),
-        StudioMode(
-            id = "summarize",
-            label = "Summary",
-            accentColor = 0xFF34D399.toInt(),
-            prompt = "Summarize what is on this screen in 3-5 razor-sharp bullet points capturing all key facts, numbers, or action items."
         ),
         StudioMode(
             id = "code",
             label = "Code / Fix",
-            accentColor = 0xFFFBBF24.toInt(),
+            accentColor = 0xFFF4F4F5.toInt(),
             prompt = "Inspect any code, error message, or technical expression visible on this screen. Identify the exact bug or meaning and provide the minimal working fix."
         )
     )
@@ -128,6 +138,7 @@ class AiResultSheetView(
     private var sheetState: SheetState = SheetState.FULL
     private var brainTier: InkAiClient.BrainTier = InkAiClient.BrainTier.fromName(InkSettings.getSelectedBrainTier(context))
     private var aiPickerOpen = false
+    private val conversationHistory = mutableListOf<Pair<String, String>>()
     private lateinit var aiPickerDrawer: LinearLayout
 
     private val orbView: TextView
@@ -372,12 +383,12 @@ class AiResultSheetView(
         val hasGateway = PersonalKeyVault.hasGatewayConfigured()
         statusLabel = TextView(context).apply {
             text = when {
-                vaultCount > 0 -> "${brainTier.label} \u00B7 Direct Gemini 3 (${vaultCount}K)"
+                vaultCount > 0 -> "${brainTier.label} \u00B7 Direct (${vaultCount}K)"
                 hasGateway -> "${brainTier.label} \u00B7 OmniRoute"
                 else -> "Ready"
             }
             textSize = 10.5f
-            setTextColor(0xFF94A3B8.toInt())
+            setTextColor(ObsidianGlass.TEXT_MUTED)
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, (2 * dp).toInt(), 0, (2 * dp).toInt())
@@ -391,9 +402,9 @@ class AiResultSheetView(
             visibility = View.GONE
             setPadding((8 * dp).toInt(), (7 * dp).toInt(), (8 * dp).toInt(), (7 * dp).toInt())
             background = GradientDrawable().apply {
-                setColor(0xFF0E1626.toInt())
-                cornerRadius = 12 * dp
-                setStroke((1 * dp).toInt(), 0x5538BDF8.toInt())
+                setColor(ObsidianGlass.BG_SURFACE)
+                cornerRadius = 10 * dp
+                setStroke((1 * dp).toInt(), ObsidianGlass.BORDER_SUBTLE)
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -415,13 +426,14 @@ class AiResultSheetView(
             val pill = TextView(context).apply {
                 text = tierOpt.label
                 textSize = 11f
-                setTextColor(Color.WHITE)
+                val isSel = (tierOpt == brainTier)
+                setTextColor(if (isSel) ObsidianGlass.BG_DEEP else ObsidianGlass.TEXT_PRIMARY)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setPadding((9 * dp).toInt(), (5 * dp).toInt(), (9 * dp).toInt(), (5 * dp).toInt())
+                setPadding((10 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
                 background = GradientDrawable().apply {
-                    setColor((tierOpt.accentColor and 0x00FFFFFF) or 0x33000000)
-                    cornerRadius = 11 * dp
-                    setStroke((1 * dp).toInt(), (tierOpt.accentColor and 0x00FFFFFF) or 0xAA000000.toInt())
+                    setColor(if (isSel) ObsidianGlass.TEXT_PRIMARY else ObsidianGlass.BG_ELEVATED)
+                    cornerRadius = 8 * dp
+                    setStroke((1 * dp).toInt(), if (isSel) ObsidianGlass.TEXT_PRIMARY else ObsidianGlass.BORDER_SUBTLE)
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -652,10 +664,10 @@ class AiResultSheetView(
             cm?.setPrimaryClip(ClipData.newPlainText("InkGlass AI", txt))
             Toast.makeText(context, "Copied AI answer", Toast.LENGTH_SHORT).show()
         }
-        val shotBtn = makeActionBtn("Shot", 0xFFFBBF24.toInt()) {
+        val shotBtn = makeActionBtn("Shot", ObsidianGlass.TEXT_SECONDARY) {
             captureCardPng()
         }
-        ttsBtn = makeActionBtn("Read", 0xFFA78BFA.toInt()) {
+        ttsBtn = makeActionBtn("Read", ObsidianGlass.TEXT_SECONDARY) {
             ttsEnabled = !ttsEnabled
             ttsBtn.text = if (ttsEnabled) "Mute" else "Read"
             if (!ttsEnabled) {
@@ -665,20 +677,20 @@ class AiResultSheetView(
                 speakNewSentences(latestRawText, flushFirst = true, flushTail = true)
             }
         }
-        val retryBtn = makeActionBtn("Retry", 0xFF34D399.toInt()) {
+        val retryBtn = makeActionBtn("Retry", ObsidianGlass.TEXT_SECONDARY) {
             runPrompt(lastPrompt, lastTag, preserveRawLatexForRun)
         }
-        val geminiAppBtn = makeActionBtn("\u2726 Gemini", 0xFF38BDF8.toInt()) {
+        val geminiAppBtn = makeActionBtn("Gemini", ObsidianGlass.TEXT_PRIMARY) {
             val typed = followUpInput.text?.toString()?.trim().orEmpty()
             val handoffPrompt = typed.ifBlank { lastPrompt }
             setState(SheetState.MINIMIZED)
             GeminiAppHandoff.sendToGeminiApp(context, currentBitmap, handoffPrompt)
         }
-        val geminiLiveBtn = makeActionBtn("\uD83C\uDF99 Live", 0xFF34D399.toInt()) {
+        val geminiLiveBtn = makeActionBtn("Live", ObsidianGlass.TEXT_PRIMARY) {
             setState(SheetState.MINIMIZED)
             postDelayed({ GeminiAppHandoff.launchGeminiLiveAssist(context) }, 140L)
         }
-        val ctsBtn = makeActionBtn("\u25CE CTS", 0xFF38BDF8.toInt()) {
+        val ctsBtn = makeActionBtn("CTS", ObsidianGlass.TEXT_PRIMARY) {
             setState(SheetState.MINIMIZED)
             postDelayed({ CircleToSearchTrigger.launch(context) }, 140L)
         }
@@ -1089,19 +1101,30 @@ class AiResultSheetView(
         modes.forEach { mode ->
             val chip = modeChips[mode.id] ?: return@forEach
             val active = (mode.id == activeModeId)
-            chip.setTextColor(if (active) 0xFF0B1220.toInt() else 0xFFE2E8F0.toInt())
+            chip.setTextColor(if (active) ObsidianGlass.BG_DEEP else ObsidianGlass.TEXT_SECONDARY)
             chip.background = GradientDrawable().apply {
-                setColor(if (active) mode.accentColor else 0xFF1E293B.toInt())
-                cornerRadius = 11 * dp
-                setStroke((1 * dp).toInt(), if (active) mode.accentColor else 0x4494A3B8.toInt())
+                setColor(if (active) ObsidianGlass.TEXT_PRIMARY else ObsidianGlass.BG_ELEVATED)
+                cornerRadius = 8 * dp
+                setStroke((1 * dp).toInt(), if (active) ObsidianGlass.TEXT_PRIMARY else ObsidianGlass.BORDER_SUBTLE)
             }
         }
     }
 
     private fun selectMode(mode: StudioMode) {
         activeModeId = mode.id
+        conversationHistory.clear()
+        when (mode.id) {
+            "deep" -> if (brainTier == InkAiClient.BrainTier.FAST || brainTier == InkAiClient.BrainTier.BALANCED) {
+                brainTier = InkAiClient.BrainTier.DEEP
+                refreshBrainBtnStyle()
+            }
+            "research" -> if (brainTier != InkAiClient.BrainTier.RESEARCH) {
+                brainTier = InkAiClient.BrainTier.RESEARCH
+                refreshBrainBtnStyle()
+            }
+        }
         refreshModeChipStyles()
-        runPrompt(mode.prompt, mode.label, preserveRawLatex = false)
+        runPrompt(mode.prompt, mode.label, preserveRawLatex = false, isFollowUp = false)
     }
 
     private fun submitFollowUp() {
@@ -1112,16 +1135,10 @@ class AiResultSheetView(
     }
 
     private fun submitFollowUpText(q: String, tag: String) {
-        val contextSnippet = latestRawText.take(1600)
-        val combinedPrompt = if (contextSnippet.isNotBlank()) {
-            "Context from previous analysis of this same annotated screen:\n---\n$contextSnippet\n---\n\nUser follow-up request: $q\nAnswer directly, concisely, and accurately referencing both the image and prior analysis."
-        } else {
-            "User question about this annotated screen & handwritten ink: $q"
-        }
-        runPrompt(combinedPrompt, tag, preserveRawLatex = false)
+        runPrompt(q, tag, preserveRawLatex = false, isFollowUp = true)
     }
 
-    private fun runPrompt(prompt: String, tag: String, preserveRawLatex: Boolean) {
+    private fun runPrompt(prompt: String, tag: String, preserveRawLatex: Boolean, isFollowUp: Boolean = false) {
         lastPrompt = prompt
         lastTag = tag
         preserveRawLatexForRun = preserveRawLatex
@@ -1132,14 +1149,28 @@ class AiResultSheetView(
         turnCount++
         val vaultTag = PersonalKeyVault.activeKeyCount().let { if (it > 0) " \u00B7 ${it}K" else "" }
         statusLabel.text = "T$turnCount \u00B7 ${brainTier.label} \u00B7 $tag\u2026$vaultTag"
-        statusLabel.setTextColor(brainTier.accentColor)
-        pushStatusToBody("Streaming $tag with ${brainTier.label}\u2026")
+        statusLabel.setTextColor(ObsidianGlass.TEXT_PRIMARY)
+        val waitingMsg = if (brainTier == InkAiClient.BrainTier.RESEARCH) {
+            "Searching & grounding $tag\u2026"
+        } else if (brainTier == InkAiClient.BrainTier.DEEP) {
+            "Deep Work reasoning on $tag\u2026"
+        } else {
+            "Streaming $tag (${brainTier.label})\u2026"
+        }
+        pushStatusToBody(waitingMsg)
 
+        val historySnap = if (isFollowUp) conversationHistory.toList() else emptyList()
         activeHandle = InkAiClient.solveAsync(
             context = context,
             compositeBitmap = currentBitmap,
             userPrompt = prompt,
             tier = brainTier,
+            history = historySnap,
+            onThinking = { thinkMsg ->
+                if (isDismissed) return@solveAsync
+                statusLabel.text = "T$turnCount \u00B7 ${brainTier.label} \u00B7 $thinkMsg"
+                statusLabel.setTextColor(ObsidianGlass.TEXT_SECONDARY)
+            },
             onDelta = { _, fullRaw ->
                 if (isDismissed) return@solveAsync
                 latestRawText = fullRaw
@@ -1149,9 +1180,11 @@ class AiResultSheetView(
             onComplete = { fullRaw, model ->
                 if (isDismissed) return@solveAsync
                 latestRawText = fullRaw
+                conversationHistory.add(prompt to fullRaw)
+                if (conversationHistory.size > 6) conversationHistory.removeAt(0)
                 pushToWebView(fullRaw, preserveRawLatex, force = true)
                 statusLabel.text = "T$turnCount \u00B7 $tag \u00B7 $model"
-                statusLabel.setTextColor(0xFF4ADE80.toInt())
+                statusLabel.setTextColor(ObsidianGlass.SEMANTIC_EMERALD)
                 if (sheetState == SheetState.FULL) {
                     quickFollowScroll.visibility = View.VISIBLE
                 }
@@ -1159,8 +1192,8 @@ class AiResultSheetView(
             },
             onError = { err ->
                 if (isDismissed) return@solveAsync
-                statusLabel.text = "Error \u00B7 Tap Retry or switch Brain"
-                statusLabel.setTextColor(0xFFF87171.toInt())
+                statusLabel.text = "Error \u00B7 Tap Retry or switch tier"
+                statusLabel.setTextColor(ObsidianGlass.SEMANTIC_CORAL)
                 pushStatusToBody("Could not reach AI: $err")
             }
         )

@@ -1672,10 +1672,10 @@ class DualWindowOverlayHost(
             setPageManagerVisible(!pageManagerOpen)
         }, compactDock)
         nextPageBtn = regPill(makeMiniPillBtn("›", restTint, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) { nextPage() }, compactDock)
-        newPageBtn = regPill(makeMiniPillBtn("+Pg", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt(), compact = compactDock) {
+        newPageBtn = regPill(makeMiniPillBtn("+Pg", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             addNewPage()
         }, compactDock)
-        delPageRowBtn = regPill(makeMiniPillBtn("−Pg", 0xFFFCA5A5.toInt(), 0x24FB7185.toInt(), 0x55FB7185.toInt(), compact = compactDock) {
+        delPageRowBtn = regPill(makeMiniPillBtn("−Pg", 0xFFFCA5A5.toInt(), ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             deleteCurrentPage()
         }, compactDock)
 
@@ -1737,7 +1737,7 @@ class DualWindowOverlayHost(
             }
         }, compactDock)
         refreshFitPillStyle()
-        aiPillBtn = regPill(makeMiniPillBtn("✦ AI", 0xFFE0E7FF.toInt(), 0x296366F1.toInt(), 0x66818CF8.toInt(), compact = compactDock) {
+        aiPillBtn = regPill(makeMiniPillBtn("AI", ObsidianGlass.BG_DEEP, ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.TEXT_PRIMARY, compact = compactDock) {
             launchCircleToSolveAi()
         }.apply {
             setOnLongClickListener {
@@ -1746,7 +1746,7 @@ class DualWindowOverlayHost(
                 true
             }
         }, compactDock)
-        beamPillBtn = regPill(makeMiniPillBtn("⚡ Beam", 0xFFBAE6FD.toInt(), 0x2438BDF8.toInt(), 0x6638BDF8.toInt(), compact = compactDock) {
+        beamPillBtn = regPill(makeMiniPillBtn("Beam", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             onBeamPillTap()
         }.apply {
             setOnLongClickListener {
@@ -1755,10 +1755,10 @@ class DualWindowOverlayHost(
                 true
             }
         }, compactDock)
-        val popUpPillBtn = regPill(makeMiniPillBtn("⧉ Pop", 0xFFFDE68A.toInt(), 0x24F59E0B.toInt(), 0x66F59E0B.toInt(), compact = compactDock) {
+        val popUpPillBtn = regPill(makeMiniPillBtn("Pop", ObsidianGlass.TEXT_SECONDARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             PopUpLauncherOverlay.show(uiContext)
         }, compactDock)
-        val ctsPillBtn = regPill(makeMiniPillBtn("◎ CTS", 0xFFBAE6FD.toInt(), 0x2438BDF8.toInt(), 0x6638BDF8.toInt(), compact = compactDock) {
+        val ctsPillBtn = regPill(makeMiniPillBtn("CTS", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = compactDock) {
             setPopoverVisible(false)
             setPageManagerVisible(false)
             CircleToSearchTrigger.launch(uiContext)
@@ -1780,7 +1780,7 @@ class DualWindowOverlayHost(
         row2.addView(makePinnedDivider())
 
         // ALWAYS-PINNED Free-Form Resize Handle: drag horizontally = width, vertically = scale, double-tap = reset
-        dockResizeHandle = regRow2Chip(IconChipView(uiContext, IconChipView.IconType.RESIZE_HANDLE, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt(), chipDp = row2ChipDp).apply {
+        dockResizeHandle = regRow2Chip(IconChipView(uiContext, IconChipView.IconType.RESIZE_HANDLE, ObsidianGlass.TEXT_SECONDARY, ObsidianGlass.TEXT_PRIMARY, chipDp = row2ChipDp).apply {
             contentDescription = "Resize floating bar (drag to resize, double-tap to reset)"
         }, row2ChipDp)
         attachDockResizeListener(dockResizeHandle)
@@ -1968,13 +1968,13 @@ class DualWindowOverlayHost(
         }
         utilRow.addView(pngChip)
 
-        val pdfAllBtn = makeMiniPillBtn("PDF ALL", 0xFF040812.toInt(), 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt()) {
+        val pdfAllBtn = makeMiniPillBtn("Export PDF", ObsidianGlass.BG_DEEP, ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.TEXT_PRIMARY) {
             setPopoverVisible(false)
             triggerExportAllPagesPdf()
         }
         utilRow.addView(pdfAllBtn)
 
-        val delPageBtn = makeMiniPillBtn("DEL PAGE", 0xFFFCA5A5.toInt(), 0xFF1E293B.toInt(), 0x55FB7185.toInt()) {
+        val delPageBtn = makeMiniPillBtn("Delete page", 0xFFFCA5A5.toInt(), ObsidianGlass.BG_ELEVATED, 0x33EF4444) {
             deleteCurrentPage()
         }
         utilRow.addView(delPageBtn)
@@ -2009,13 +2009,13 @@ class DualWindowOverlayHost(
             setPadding((2 * dp).toInt(), 0, (2 * dp).toInt(), (5 * dp).toInt())
         }
         pmHeader.addView(TextView(uiContext).apply {
-            text = "PAGES"
-            textSize = 10f
+            text = "Pages"
+            textSize = 11f
             paint.isFakeBoldText = true
-            setTextColor(0xFF94A3B8.toInt())
+            setTextColor(ObsidianGlass.TEXT_SECONDARY)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        pmHeader.addView(makeMiniPillBtn("+ New Page", 0xFF34D399.toInt(), 0x1F34D399.toInt(), 0x4D34D399.toInt()) {
+        pmHeader.addView(makeMiniPillBtn("+ New page", ObsidianGlass.TEXT_PRIMARY, ObsidianGlass.BG_ELEVATED, ObsidianGlass.BORDER_SUBTLE) {
             addNewPage()
         })
         pmHeader.addView(makeMiniPillBtn("Done", 0xFFE2E8F0.toInt(), ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE) {
@@ -2813,7 +2813,7 @@ class DualWindowOverlayHost(
 
     private fun updateBeamPillAppearance(hasPhoto: Boolean) {
         if (!::beamPillBtn.isInitialized) return
-        beamPillBtn.text = if (hasPhoto) "⚡ Clear" else "⚡ Beam"
+        beamPillBtn.text = if (hasPhoto) "Clear" else "Beam"
     }
 
 }
