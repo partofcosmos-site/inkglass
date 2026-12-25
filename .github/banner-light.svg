@@ -1,28 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 156" width="880" height="156" role="img" aria-label="inkglass: Native Kotlin screen drawing overlay with S Pen support and 0% idle CPU.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200" width="900" height="200" role="img" aria-label="InkGlass">
   <defs>
+    <pattern id="g" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#e6e1d6" stroke-width="0.6"/>
+    </pattern>
     <style>
-      .sans { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }
-      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      @keyframes d { 0%{stroke-dashoffset:420} 55%,100%{stroke-dashoffset:0} } .draw{stroke-dasharray:420;animation:d 4.8s ease-in-out infinite;}
+      @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
     </style>
   </defs>
-  <rect x="0.5" y="0.5" width="879" height="155" rx="12" fill="#faf9f6" stroke="#d6d3c8" stroke-width="1"/>
-  <!-- Right technical schematic bay -->
-  <rect x="656" y="14" width="210" height="128" rx="8" fill="#efede6" stroke="#e5e2d9" stroke-width="1"/>
-  <g transform="translate(761, 78)">
-    <line x1="-64" y1="-28" x2="64" y2="-28" stroke="#e5e2d9" stroke-width="1"/>
-        <line x1="-64" y1="0" x2="64" y2="0" stroke="#e5e2d9" stroke-width="1"/>
-        <line x1="-64" y1="28" x2="64" y2="28" stroke="#e5e2d9" stroke-width="1"/>
-        <path d="M -54 24 C -24 -34, 18 36, 54 -22" fill="none" stroke="#292826" stroke-width="2.2" stroke-linecap="round"/>
-        <line x1="-54" y1="24" x2="-24" y2="-34" stroke="#8a867c" stroke-width="1" stroke-dasharray="2 2"/>
-        <circle cx="-54" cy="24" r="3.5" fill="#faf9f6" stroke="#292826" stroke-width="1.5"/>
-        <circle cx="54" cy="-22" r="4" fill="#ea580c"/>
-        <text x="0" y="48" text-anchor="middle" class="mono" font-size="10" fill="#5c5a54">S PEN · 0% IDLE</text>
-  </g>
-  <!-- Left editorial header -->
-  <circle cx="30" cy="34" r="3.5" fill="#ea580c"/>
-  <text x="42" y="38" class="mono" font-size="11.5" letter-spacing="1.1" fill="#5c5a54">ANDROID 12-17 · HARDWARE CANVAS</text>
-  <text x="26" y="84" class="sans" font-size="34" font-weight="700" letter-spacing="-0.9" fill="#141413">inkglass</text>
-  <text x="28" y="112" class="sans" font-size="14.5" fill="#5c5a54">Native Kotlin screen drawing overlay with S Pen support and 0% idle CPU.</text>
-  <line x1="26" y1="128" x2="632" y2="128" stroke="#d6d3c8" stroke-width="1"/>
-  <text x="26" y="144" class="mono" font-size="11" fill="#9c998f">partofcosmos-site/inkglass  ·  No Compose · No MediaProjection Lock</text>
+  <rect x="0.5" y="0.5" width="899" height="199" rx="3" fill="#f7f5ef" stroke="#d2ccbe"/>
+  <rect x="440" y="1" width="459" height="198" fill="url(#g)" opacity="0.85"/>
+  <line x1="440" y1="16" x2="440" y2="184" stroke="#d2ccbe" stroke-width="0.75"/>
+  <text x="32" y="36" fill="#d9480f" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.4">KOTLIN · ANDROID 12-17 · S PEN</text>
+  <text x="30" y="88" fill="#151513" font-family="'Iowan Old Style', 'Palatino Linotype', 'EB Garamond', Georgia, serif" font-size="40" font-weight="600" letter-spacing="-0.4">InkGlass</text>
+  <line x1="32" y1="101" x2="96" y2="101" stroke="#d9480f" stroke-width="2"/>
+  <text x="32" y="128" fill="#525049" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">Native Android Views screen drawing overlay</text>
+  <text x="32" y="146" fill="#525049" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">with S Pen input, 0% idle CPU, no MediaProjection.</text>
+  <line x1="32" y1="166" x2="412" y2="166" stroke="#d2ccbe" stroke-width="0.75"/>
+  <text x="32" y="184" fill="#827e74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">VOL UP+DOWN CHORD · RELEASE v12.0.0</text>
+  
+    <rect x="468" y="34" width="404" height="122" fill="#eeebe2" stroke="#d2ccbe" stroke-width="0.8"/>
+    <line x1="496" y1="126" x2="574" y2="56" stroke="#827e74" stroke-width="0.8" stroke-dasharray="3 3"/>
+    <line x1="844" y1="64" x2="760" y2="132" stroke="#827e74" stroke-width="0.8" stroke-dasharray="3 3"/>
+    <circle cx="574" cy="56" r="3" fill="none" stroke="#827e74" stroke-width="1.1"/>
+    <circle cx="760" cy="132" r="3" fill="none" stroke="#827e74" stroke-width="1.1"/>
+    <path d="M 496 126 C 574 56, 628 142, 694 92 C 742 56, 782 118, 844 64" fill="none" stroke="#d9480f" stroke-width="2.8" stroke-linecap="round" class="draw"/>
+    <circle cx="496" cy="126" r="3.5" fill="#151513"/>
+    <circle cx="844" cy="64" r="3.5" fill="#d9480f"/>
+    <text x="468" y="178" fill="#827e74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9">HARDWARE CANVAS · ZERO FLOATING ORB · 0% IDLE</text>
 </svg>

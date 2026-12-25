@@ -1,7 +1,7 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/partofcosmos-site/inkglass/main/.github/banner-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/partofcosmos-site/inkglass/main/.github/banner-light.svg">
-  <img alt="inkglass: Native Kotlin screen drawing overlay with S Pen support and 0% idle CPU." src="https://raw.githubusercontent.com/partofcosmos-site/inkglass/main/.github/banner-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/partofcosmos-site/inkglass/main/.github/banner-dark.svg?v=2">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/partofcosmos-site/inkglass/main/.github/banner-light.svg?v=2">
+  <img alt="inkglass: Native Kotlin screen drawing overlay with S Pen support and 0% idle CPU." src="https://raw.githubusercontent.com/partofcosmos-site/inkglass/main/.github/banner-light.svg?v=2" width="100%">
 </picture>
 
 # InkGlass
@@ -10,7 +10,7 @@ A small screen drawing overlay for Android 12-17 written in Kotlin and native An
 
 It draws over other apps without taking over `MediaProjection`, so Samsung Screen Recorder still works normally while you write.
 
-## What's in v6.0.0
+## Features (v12.0.0)
 
 ### Opening it without a floating orb
 - **Vol Up + Vol Down chord (<140ms)**: Press both volume keys together to toggle InkGlass anywhere. Normal single presses pass through.
