@@ -1,6 +1,7 @@
 package com.dualplane.inkglass.overlay
 
 import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,11 +12,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
@@ -33,18 +31,15 @@ import android.widget.Toast
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 /**
- * Zero-Misfire Landscape Pop-Up App Launcher (v12.4.0).
- * Replaces Edge Panel / One Hand Operation+ / MultiStar with an intentional, zero-accidental-swipe
- * floating app picker launched ONLY from:
- *   1. Quick Settings Tile ("Pop-Up Apps")
- *   2. InkGlass Row-2 "⧉ Pop" pill (when InkGlass is opened via Vol Up+Down)
- *
- * Launches any installed app directly in Android Freeform Pop-Up Window mode (WINDOWING_MODE_FREEFORM = 5)
- * with landscape-aware centered bounds so horizontal videos keep playing behind it.
+ * Zero-Misfire Landscape Pop-Up App Launcher (v14.0.1).
+ * Launches any installed app directly in Android Freeform Pop-Up Window mode
+ * (WINDOWING_MODE_FREEFORM = 5) with Android 15/16 (targetSdk=36) BAL opt-in,
+ * direct Bundle windowingMode injection, and ObsidianGlass matte graphite styling.
  */
 object PopUpLauncherOverlay {
 
     private const val WINDOWING_MODE_FREEFORM = 5
+    private const val KEY_LAUNCH_WINDOWING_MODE = "android.activity.windowingMode"
     @Volatile private var hiddenApiUnlocked = false
 
     private fun ensureHiddenApiUnlocked() {
@@ -62,12 +57,6 @@ object PopUpLauncherOverlay {
         }
     }
 
-    /**
-     * Real Native Circle to Search Trigger (v13.0.0):
-     * 1. Android 15-17 ContextualSearchManager.startContextualSearch(1)
-     * 2. MiCTS-style IVoiceInteractionManagerService.showSessionFromSession(null, omniBundle, 7, attributionTag)
-     * 3. Fallback to ACTION_ASSIST only if system blocks both native entrypoints.
-     */
     fun triggerCircleToSearch(context: Context) {
         dismiss()
         CircleToSearchTrigger.launch(context, delayMs = 50L, withHaptic = true)
@@ -143,7 +132,7 @@ object PopUpLauncherOverlay {
             var showingAll = false
 
             val scrim = FrameLayout(hostCtx).apply {
-                setBackgroundColor(0x66000000)
+                setBackgroundColor(0x73000000)
                 setOnClickListener { dismiss() }
             }
 
@@ -157,13 +146,13 @@ object PopUpLauncherOverlay {
             val card = LinearLayout(hostCtx).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(0xFA121826.toInt(), 0xFA090D16.toInt())
-                ).apply {
-                    cornerRadius = 20 * dp
-                    setStroke((1.2f * dp).toInt(), 0x5538BDF8.toInt())
-                }
+                background = ObsidianGlass.surface(
+                    dp,
+                    fill = ObsidianGlass.BG_GLASS_PANEL,
+                    border = ObsidianGlass.BORDER_SPECULAR,
+                    radiusDp = 20f,
+                    strokeDp = 1f
+                )
                 elevation = 20 * dp
                 isClickable = true
                 layoutParams = FrameLayout.LayoutParams(
@@ -173,15 +162,14 @@ object PopUpLauncherOverlay {
                 )
             }
 
-            // Header row
             val header = LinearLayout(hostCtx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             header.addView(TextView(hostCtx).apply {
-                text = "\u29C9 Pop-Up App Launcher"
+                text = "Pop-Up Apps"
                 textSize = 14f
-                setTextColor(0xFFF8FAFC.toInt())
+                setTextColor(ObsidianGlass.TEXT_PRIMARY)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
@@ -218,19 +206,24 @@ object PopUpLauncherOverlay {
                             val tile = LinearLayout(hostCtx).apply {
                                 orientation = LinearLayout.VERTICAL
                                 gravity = Gravity.CENTER_HORIZONTAL
-                                setPadding((4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt())
-                                background = GradientDrawable().apply {
-                                    setColor(0x18FFFFFF)
-                                    cornerRadius = 12 * dp
-                                    setStroke((1 * dp).toInt(), 0x2294A3B8)
-                                }
+                                setPadding((4 * dp).toInt(), (7 * dp).toInt(), (4 * dp).toInt(), (7 * dp).toInt())
+                                background = ObsidianGlass.surface(
+                                    dp,
+                                    fill = ObsidianGlass.BG_SURFACE,
+                                    border = ObsidianGlass.BORDER_SUBTLE,
+                                    radiusDp = 12f,
+                                    strokeDp = 1f
+                                )
+                                ObsidianGlass.attachTactilePress(this, radiusDp = 12f)
                                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                                     marginStart = (3 * dp).toInt()
                                     marginEnd = (3 * dp).toInt()
                                 }
                                 setOnClickListener {
-                                    dismiss()
-                                    launchInPopUpWindow(appCtx, item.packageName, item.label, bounds)
+                                    // Launch BEFORE dismissing the visible overlay window so Android 15/16 BAL
+                                    // sees our active visible window token during activity start.
+                                    launchInPopUpWindow(hostCtx, item.packageName, item.label, bounds)
+                                    mainHandler.postDelayed({ dismiss() }, 80L)
                                 }
                             }
                             tile.addView(ImageView(hostCtx).apply {
@@ -241,7 +234,7 @@ object PopUpLauncherOverlay {
                             tile.addView(TextView(hostCtx).apply {
                                 text = item.label
                                 textSize = 10f
-                                setTextColor(0xFFE2E8F0.toInt())
+                                setTextColor(ObsidianGlass.TEXT_PRIMARY)
                                 gravity = Gravity.CENTER
                                 maxLines = 1
                                 ellipsize = TextUtils.TruncateAt.END
@@ -256,34 +249,41 @@ object PopUpLauncherOverlay {
             }
 
             toggleAllBtn = TextView(hostCtx).apply {
-                text = "All Apps (${allApps.size})"
+                text = "All (${allApps.size})"
                 textSize = 11f
-                setTextColor(0xFF38BDF8.toInt())
+                setTextColor(ObsidianGlass.TEXT_PRIMARY)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
-                background = GradientDrawable().apply {
-                    setColor(0x2238BDF8)
-                    cornerRadius = 10 * dp
-                    setStroke((1 * dp).toInt(), 0x5538BDF8)
-                }
+                setPadding((9 * dp).toInt(), (5 * dp).toInt(), (9 * dp).toInt(), (5 * dp).toInt())
+                background = ObsidianGlass.surface(
+                    dp,
+                    fill = ObsidianGlass.BG_ELEVATED,
+                    border = ObsidianGlass.BORDER_SPECULAR,
+                    radiusDp = 10f,
+                    strokeDp = 1f
+                )
                 setOnClickListener {
                     showingAll = !showingAll
-                    text = if (showingAll) "Pinned" else "All Apps (${allApps.size})"
+                    text = if (showingAll) "Pinned" else "All (${allApps.size})"
                     renderApps(searchInput.text?.toString().orEmpty())
                 }
             }
             val ctsBtn = TextView(hostCtx).apply {
-                text = "\u25CE Circle"
+                text = "Circle"
                 textSize = 11f
-                setTextColor(0xFFFDE047.toInt())
+                setTextColor(ObsidianGlass.TEXT_PRIMARY)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
-                background = GradientDrawable().apply {
-                    setColor(0x22FDE047)
-                    cornerRadius = 10 * dp
-                    setStroke((1 * dp).toInt(), 0x55FDE047)
-                }
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setPadding((9 * dp).toInt(), (5 * dp).toInt(), (9 * dp).toInt(), (5 * dp).toInt())
+                background = ObsidianGlass.surface(
+                    dp,
+                    fill = ObsidianGlass.BG_SURFACE,
+                    border = ObsidianGlass.BORDER_SUBTLE,
+                    radiusDp = 10f,
+                    strokeDp = 1f
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
                     marginEnd = (6 * dp).toInt()
                 }
                 setOnClickListener {
@@ -297,7 +297,7 @@ object PopUpLauncherOverlay {
             header.addView(TextView(hostCtx).apply {
                 text = "\u2715"
                 textSize = 14f
-                setTextColor(0xFFFCA5A5.toInt())
+                setTextColor(ObsidianGlass.TEXT_SECONDARY)
                 gravity = Gravity.CENTER
                 setPadding((10 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
                 setOnClickListener { dismiss() }
@@ -305,17 +305,19 @@ object PopUpLauncherOverlay {
             card.addView(header)
 
             searchInput = EditText(hostCtx).apply {
-                hint = "Search any app to open in Pop-Up\u2026"
-                setHintTextColor(0xFF64748B.toInt())
-                setTextColor(Color.WHITE)
+                hint = "Search app to open in Pop-Up\u2026"
+                setHintTextColor(ObsidianGlass.TEXT_MUTED)
+                setTextColor(ObsidianGlass.TEXT_PRIMARY)
                 textSize = 12.5f
                 isSingleLine = true
                 setPadding((10 * dp).toInt(), (7 * dp).toInt(), (10 * dp).toInt(), (7 * dp).toInt())
-                background = GradientDrawable().apply {
-                    setColor(0xFF1E293B.toInt())
-                    cornerRadius = 11 * dp
-                    setStroke((1 * dp).toInt(), 0x3394A3B8)
-                }
+                background = ObsidianGlass.surface(
+                    dp,
+                    fill = ObsidianGlass.BG_ELEVATED,
+                    border = ObsidianGlass.BORDER_SUBTLE,
+                    radiusDp = 11f,
+                    strokeDp = 1f
+                )
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -349,7 +351,6 @@ object PopUpLauncherOverlay {
             renderApps("")
             scrim.addView(card)
 
-            // winType resolved via OverlayCoexistenceProtocol above so Burble/HUDs stay on top
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -411,10 +412,10 @@ object PopUpLauncherOverlay {
             Toast.makeText(context, "Cannot launch $label", Toast.LENGTH_SHORT).show()
             return
         }
+        // IMPORTANT: Do NOT set FLAG_ACTIVITY_LAUNCH_ADJACENT — it forces split-screen and
+        // overrides WINDOWING_MODE_FREEFORM on Samsung One UI / Android 15-16.
         launchIntent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
-                Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
         )
 
         val w = displayBounds.width().coerceAtLeast(1080)
@@ -429,7 +430,17 @@ object PopUpLauncherOverlay {
         ensureHiddenApiUnlocked()
         val opts = ActivityOptions.makeBasic()
         runCatching { opts.setLaunchBounds(launchRect) }
-        // Request Android WINDOWING_MODE_FREEFORM (5) via HiddenApiBypass-unlocked ActivityOptions setter
+
+        // Android 14-16 (targetSdk=36) explicit Background Activity Launch (BAL) opt-in
+        if (Build.VERSION.SDK_INT >= 34) {
+            runCatching {
+                opts.setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            }
+        }
+
+        // Request Android WINDOWING_MODE_FREEFORM (5) via both reflection/HiddenApiBypass AND raw Bundle key
         runCatching {
             val m = ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
             m.invoke(opts, WINDOWING_MODE_FREEFORM)
@@ -441,17 +452,44 @@ object PopUpLauncherOverlay {
             }
         }
 
-        val ok = runCatching {
-            context.startActivity(launchIntent, opts.toBundle())
+        val bundle = opts.toBundle().apply {
+            putInt(KEY_LAUNCH_WINDOWING_MODE, WINDOWING_MODE_FREEFORM)
+        }
+
+        // Tier 1: Direct startActivity with Freeform Bundle + BAL opt-in
+        val directOk = runCatching {
+            context.startActivity(launchIntent, bundle)
             true
         }.getOrDefault(false)
 
-        if (!ok) {
-            runCatching {
-                context.startActivity(Intent(launchIntent).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                })
+        if (directOk) return
+
+        // Tier 2: PendingIntent.send with BAL opt-in bundle (bypasses strict service BAL checks on API 35-36)
+        val piOk = runCatching {
+            val pi = PendingIntent.getActivity(
+                context,
+                packageName.hashCode() and 0x7FFF,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                bundle
+            )
+            if (Build.VERSION.SDK_INT >= 34) {
+                pi.send(bundle)
+            } else {
+                pi.send()
             }
+            true
+        }.getOrDefault(false)
+
+        if (piOk) return
+
+        // Tier 3: Standard fallback launch
+        runCatching {
+            context.startActivity(Intent(launchIntent).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            })
+        }.onFailure {
+            Toast.makeText(context, "Pop-Up failed for $label: ${it.message}", Toast.LENGTH_SHORT).show()
         }
     }
 }
