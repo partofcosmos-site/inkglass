@@ -41,7 +41,7 @@ class VolumeChordStateMachineTest {
         // Human firm two-finger chord held for 420ms (used to be hijacked by v13.2.0's 320ms CTS hold!)
         sm.onKeyDown(VolumeChordStateMachine.KEY_VOL_UP, 1000L, 0, overlayVisible = false, isActivelyTouchingCanvas = false, ctsHoldEnabled = true)
         sm.onKeyDown(VolumeChordStateMachine.KEY_VOL_DOWN, 1050L, 0, overlayVisible = false, isActivelyTouchingCanvas = false, ctsHoldEnabled = true)
-        assertEquals(700L, cb.scheduledCtsDelayMs)
+        assertEquals(VolumeChordStateMachine.VOL_CHORD_HOLD_CTS_MS, cb.scheduledCtsDelayMs)
 
         // Release at +420ms (< 700ms) -> MUST toggle InkGlass, NOT CTS
         sm.onKeyUp(VolumeChordStateMachine.KEY_VOL_UP, 1470L)
@@ -167,7 +167,7 @@ class VolumeChordStateMachineTest {
 
         assertTrue(sm.chordConsumed)
         assertTrue(sm.lateOverlapChord)
-        assertEquals(450L, cb.scheduledCtsDelayMs)
+        assertEquals(VolumeChordStateMachine.VOL_CHORD_LATE_HOLD_CTS_MS, cb.scheduledCtsDelayMs)
 
         sm.onChordHoldCtsTimeout()
         assertEquals(1, cb.ctsLaunches)
