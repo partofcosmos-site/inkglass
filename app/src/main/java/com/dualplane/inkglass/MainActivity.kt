@@ -174,7 +174,31 @@ class MainActivity : Activity() {
 
         // === SYSTEM READINESS CARD ===
         val statusCard = makeSectionCard(dp, bottomMarginDp = 14f)
-        statusCard.addView(makeSectionLabel("PERMISSIONS & OVERLAY", dp))
+        val permHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        permHeader.addView(TextView(this).apply {
+            text = "PERMISSIONS & OVERLAY"
+            textSize = 10.5f
+            letterSpacing = 0.08f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(ObsidianGlass.TEXT_MUTED)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        permHeader.addView(TextView(this).apply {
+            text = "100% Standalone · No Shizuku"
+            textSize = 10f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(ObsidianGlass.SEMANTIC_EMERALD)
+            background = ObsidianGlass.surface(dp, 0x1A34D399, 0x4434D399, 999f, 1f)
+            setPadding((8 * dp).toInt(), (3 * dp).toInt(), (8 * dp).toInt(), (3 * dp).toInt())
+        })
+        statusCard.addView(permHeader)
 
         statusBadge = TextView(this).apply {
             textSize = 12.8f
@@ -249,8 +273,8 @@ class MainActivity : Activity() {
         }
         trigCard.addView(makeDivider(dp))
         trigCard.addView(makeSwitchRow(
-            title = "Scribble-to-Erase (Strict)",
-            subtitle = "Off by default on tablets; requires 4+ tight overlapping zig-zags so normal writing never erases",
+            title = "Scribble-to-Erase (Smart)",
+            subtitle = "On for tablets, off for phones · Zig-zag 2+ passes over existing ink; never erases empty-space writing",
             checked = InkSettings.isScribbleToEraseEnabled(this, deviceHasStylus),
             dp = dp
         ) { InkSettings.setScribbleToEraseEnabled(this, it) })
@@ -444,18 +468,40 @@ class MainActivity : Activity() {
         aiCard.addView(advancedDrawer)
         root.addView(aiCard)
 
-        // === COMPACT GESTURES FOOTER ===
-        root.addView(TextView(this).apply {
-            text = listOf(
-                "Tap DRAW / SCROLL pill for instant app passthrough",
-                "Hold stroke end 0.4s to snap straight lines, arrows, or shapes",
-                "Minimize bar: tap Minimize (edge tab) or long-press (mini-orb) \u2022 Resize bar: drag bottom-right corner grip (double-tap to reset)"
-            ).joinToString("  \u00B7  ")
-            textSize = 11.5f
-            setLineSpacing(4f, 1.0f)
-            setTextColor(0xFF64748B.toInt())
-            setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), 0)
-        })
+        // === GOD-TIER GESTURES & CONTROLS CARD ===
+        val gestureCard = makeSectionCard(dp, bottomMarginDp = 6f)
+        gestureCard.addView(makeSectionLabel("GESTURES & PRO CONTROLS", dp))
+        fun addGestureRow(badge: String, accent: Int, fill: Int, desc: String) {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (5 * dp).toInt(), 0, (5 * dp).toInt())
+            }
+            r.addView(TextView(this).apply {
+                text = badge
+                textSize = 10.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(accent)
+                background = ObsidianGlass.surface(dp, fill, (accent and 0x00FFFFFF) or 0x55000000, 8f, 1f)
+                setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (10 * dp).toInt() }
+            })
+            r.addView(TextView(this).apply {
+                text = desc
+                textSize = 12f
+                setTextColor(ObsidianGlass.TEXT_SECONDARY)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            gestureCard.addView(r)
+        }
+        addGestureRow("Scribble", 0xFFFB7185.toInt(), 0x22F43F5E, "Zig-zag 2+ passes over existing ink to erase (tablet)")
+        addGestureRow("— Min", 0xFFBAE6FD.toInt(), 0x2438BDF8, "Tap = Edge Sidebar · Long-press = Floating Orb")
+        addGestureRow("2F / 3F Tap", 0xFF34D399.toInt(), 0x1E34D399, "2-finger tap Undo · 3-finger tap Redo")
+        addGestureRow("Hold 0.4s", 0xFFFDE68A.toInt(), 0x22F59E0B, "Auto-snap straight lines, arrows, rectangles & circles")
+        root.addView(gestureCard)
 
         scroll.addView(root)
         setContentView(scroll)

@@ -29,7 +29,7 @@ object InkSettings {
     private const val KEY_CAP_PALM_MAX_MAJOR_PX = "capacitive_palm_max_major_px"
     private const val KEY_DOCK_WIDTH_DP = "dock_width_dp"
     private const val KEY_DOCK_SCALE = "dock_scale"
-    private const val KEY_SCRIBBLE_ERASE = "scribble_to_erase_enabled"
+    private const val KEY_SCRIBBLE_ERASE = "scribble_to_erase_v143"
     private const val KEY_SPEN_BTN_ERASER = "spen_button_eraser_enabled"
 
     private fun prefs(context: Context) =
@@ -199,10 +199,10 @@ object InkSettings {
     fun isScribbleToEraseEnabled(context: Context, hasHardwareStylus: Boolean): Boolean {
         val p = prefs(context)
         if (!p.contains(KEY_SCRIBBLE_ERASE)) {
-            // Default OFF on hardware stylus tablets to eliminate accidental erasure while writing
-            return !hasHardwareStylus
+            // Default ON on hardware stylus tablets (smart intersection engine), OFF on phones
+            return hasHardwareStylus
         }
-        return p.getBoolean(KEY_SCRIBBLE_ERASE, !hasHardwareStylus)
+        return p.getBoolean(KEY_SCRIBBLE_ERASE, hasHardwareStylus)
     }
 
     fun setScribbleToEraseEnabled(context: Context, enabled: Boolean) {

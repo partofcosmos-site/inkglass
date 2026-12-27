@@ -462,4 +462,96 @@ class InkGlassEngineTest {
         ), stepMs = 14L)
         assertTrue("Dense overlapping scratch-out should trigger", ScribbleEraserDetector.isScratchOut(trueScratch, density = 2.0f))
     }
+
+    @Test
+    fun contextAwareScribbleEraseEngineHandlesRealWorldHandwritingAndWordScratchOuts() {
+        fun makePolyline(coords: List<Pair<Float, Float>>, stepMs: Long = 14L, samplesPerSeg: Int = 4): List<StrokePoint> {
+            val out = ArrayList<StrokePoint>()
+            var tNs = 1_000_000_000L
+            for (i in 0 until coords.size - 1) {
+                val (x0, y0) = coords[i]
+                val (x1, y1) = coords[i + 1]
+                for (k in 0 until samplesPerSeg) {
+                    val f = k.toFloat() / samplesPerSeg.toFloat()
+                    out.add(StrokePoint(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 0.7f, tNs))
+                    tNs += stepMs * 1_000_000L
+                }
+            }
+            val (lx, ly) = coords.last()
+            out.add(StrokePoint(lx, ly, 0.7f, tNs))
+            return out
+        }
+
+        fun makeInkStroke(id: Long, coords: List<Pair<Float, Float>>, createdAtMs: Long = 1000L): InkStroke {
+            val pts = makePolyline(coords, stepMs = 10L, samplesPerSeg = 3)
+            return InkStroke(
+                id = id,
+                brush = BrushType.PEN,
+                color = 0xFF38BDF8.toInt(),
+                baseWidth = 6f,
+                opacity = 1f,
+                points = pts,
+                createdAtMs = createdAtMs
+            )
+        }
+
+        // Existing word: 3 letters at y=200..260, x=100..280
+        val letter1 = makeInkStroke(1L, listOf(100f to 200f, 100f to 260f, 140f to 230f), createdAtMs = 1000L)
+        val letter2 = makeInkStroke(2L, listOf(165f to 210f, 165f to 255f, 205f to 255f), createdAtMs = 1200L)
+        val letter3 = makeInkStroke(3L, listOf(230f to 205f, 275f to 255f), createdAtMs = 1400L)
+        val existingWord = listOf(letter1, letter2, letter3)
+
+        // 1. Writing cursive "mmmm" in empty space below the word MUST NEVER erase anything
+        val emptySpaceMmmm = makePolyline(listOf(
+            100f to 420f, 120f to 360f, 140f to 420f, 160f to 360f,
+            180f to 420f, 200f to 360f, 220f to 420f
+        ))
+        assertNull(
+            "Cursive in empty space must never trigger erase",
+            ScribbleEraserDetector.evaluateScratchOut(emptySpaceMmmm, existingWord, density = 2.0f, nowUptimeMs = 5000L)
+        )
+
+        // 2. Single accidental brush against letter1 while writing below MUST NOT erase
+        val singleBrush = makePolyline(listOf(
+            80f to 255f, 115f to 255f, 100f to 310f, 140f to 310f, 120f to 360f
+        ))
+        assertNull(
+            "Single accidental graze on one leg must not erase",
+            ScribbleEraserDetector.evaluateScratchOut(singleBrush, existingWord, density = 2.0f, nowUptimeMs = 5000L)
+        )
+
+        // 3. Natural 3-pass back-and-forth scratch over letter1 MUST erase ONLY letter1
+        val scratchLetter1 = makePolyline(listOf(
+            80f to 215f, 150f to 222f,
+            82f to 238f, 152f to 246f
+        ))
+        val res1 = ScribbleEraserDetector.evaluateScratchOut(scratchLetter1, existingWord, density = 2.0f, nowUptimeMs = 5000L)
+        assertNotNull("3-pass scratch over single letter must erase it", res1)
+        assertEquals(listOf(1L), res1!!.erasedStrokes.map { it.id })
+
+        // 4. Natural horizontal advancing zig-zag across the ENTIRE word MUST erase the word
+        val horizontalWordScratch = makePolyline(listOf(
+            85f to 200f, 115f to 265f,
+            145f to 198f, 180f to 265f,
+            215f to 198f, 250f to 265f,
+            285f to 200f
+        ))
+        val resWord = ScribbleEraserDetector.evaluateScratchOut(horizontalWordScratch, existingWord, density = 2.0f, nowUptimeMs = 5000L)
+        assertNotNull("Horizontal zig-zag across whole word must erase word", resWord)
+        assertTrue("Multiple letters in word should be erased", resWord!!.erasedStrokes.size >= 2)
+
+        // 5. Fast sparse 120Hz S Pen scratch (only 1 sample per leg, jumping clean over thin stroke!)
+        val sparseFastScratch = makePolyline(listOf(
+            75f to 210f, 155f to 220f,
+            75f to 235f, 155f to 245f,
+            75f to 255f
+        ), stepMs = 12L, samplesPerSeg = 1)
+        val resSparse = ScribbleEraserDetector.evaluateScratchOut(sparseFastScratch, listOf(letter1), density = 2.0f, nowUptimeMs = 5000L)
+        assertNotNull("Fast sparse 120Hz segment-jump crossing must still be caught", resSparse)
+        assertEquals(1, resSparse!!.erasedStrokes.size)
+
+        // 6. Ultra-fresh stroke (< 260ms old, e.g. rapidly crossing a 't' or 'x') MUST NOT self-erase
+        val resFresh = ScribbleEraserDetector.evaluateScratchOut(scratchLetter1, listOf(letter1), density = 2.0f, nowUptimeMs = 1150L)
+        assertNull("Strokes < 260ms old must be protected from self-erasure", resFresh)
+    }
 }

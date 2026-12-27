@@ -393,6 +393,10 @@ class InkCanvasView(context: Context) : View(context) {
     private val laserTrail = ArrayDeque<StrokePoint>()
     private var animRunning = false
     private var shutterFlashUntilMs = 0L
+    private var scribbleEraseFlashUntilMs = 0L
+    private val scribbleEraseFlashRect = RectF()
+    private val scribbleFlashFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val scribbleFlashRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f }
 
     private val filterX = OneEuroFilter()
     private val filterY = OneEuroFilter()
@@ -490,7 +494,7 @@ class InkCanvasView(context: Context) : View(context) {
                 }
             }
             if (removedAny) { invalidateDryCache(); notifyHistory() }
-            val flashActive = nowMs < shutterFlashUntilMs
+            val flashActive = nowMs < shutterFlashUntilMs || nowMs < scribbleEraseFlashUntilMs
             if (laserTrail.isNotEmpty() || hasEphemeral || flashActive) {
                 invalidate()
                 Choreographer.getInstance().postFrameCallback(this)
@@ -1300,39 +1304,37 @@ class InkCanvasView(context: Context) : View(context) {
                         else -> Unit
                     }
 
-                    // Scribble-to-Erase (Scratch-Out): strict dp-normalized back-and-forth scribble over existing strokes
+                    // Context-Aware Scribble-to-Erase (v14.3.0): true 2D segment-intersection across existing strokes
                     var consumedByScribble = false
                     val densityLocal = resources.displayMetrics.density
                     if (scribbleToEraseEnabled && finalSnapped == null &&
                         (activeBrushEffective == BrushType.PEN || activeBrushEffective == BrushType.FOUNTAIN) &&
-                        strokes.isNotEmpty() &&
-                        ScribbleEraserDetector.isScratchOut(finalPts, densityLocal)
+                        strokes.isNotEmpty()
                     ) {
-                        val hitRadius = (baseStrokeWidth * 2.2f).coerceAtLeast(16f * densityLocal)
-                        val rSq = hitRadius * hitRadius
+                        val hitMargin = (baseStrokeWidth * 2.0f).coerceAtLeast(14f * densityLocal)
                         val nowUptimeMs = SystemClock.uptimeMillis()
-                        val hitStrokes = strokes.filter { existing ->
-                            if (existing.snapped is SnappedGeometry.SpotlightRect) return@filter false
-                            if (nowUptimeMs - existing.createdAtMs < 350L) return@filter false
-                            var hits = 0
-                            for (sp in finalPts) {
-                                if (hitTestStroke(existing, sp.x, sp.y, rSq, hitRadius)) {
-                                    hits++
-                                    if (hits >= 2) break
-                                }
-                            }
-                            hits >= 2
-                        }
-                        if (hitStrokes.isNotEmpty()) {
+                        val scratchResult = ScribbleEraserDetector.evaluateScratchOut(
+                            scribblePoints = finalPts,
+                            existingStrokes = strokes,
+                            density = densityLocal,
+                            nowUptimeMs = nowUptimeMs,
+                            hitMarginPx = hitMargin
+                        )
+                        if (scratchResult != null && scratchResult.erasedStrokes.isNotEmpty()) {
+                            val hitStrokes = scratchResult.erasedStrokes
                             val hitIds = hitStrokes.map { it.id }.toSet()
                             strokes.removeAll { it.id in hitIds }
                             pushUndoInternal(UndoCommand.RemoveStrokes(hitStrokes), clearRedo = true)
+                            scribbleEraseFlashRect.set(scratchResult.left, scratchResult.top, scratchResult.right, scratchResult.bottom)
+                            scribbleEraseFlashRect.inset(-10f * densityLocal, -10f * densityLocal)
+                            scribbleEraseFlashUntilMs = nowUptimeMs + 260L
+                            ensureAnimRunning()
                             invalidateDryCache()
                             notifyHistory()
                             performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                             onSelectionFeedback?.invoke(
-                                "Erased ${hitStrokes.size} stroke${if (hitStrokes.size == 1) "" else "s"}",
-                                "Scribble-to-Erase"
+                                "Scratched out ${hitStrokes.size} stroke${if (hitStrokes.size == 1) "" else "s"}",
+                                "Smart Scribble-to-Erase • Tap Undo to restore"
                             )
                             consumedByScribble = true
                         }
@@ -1636,6 +1638,23 @@ class InkCanvasView(context: Context) : View(context) {
 
         // 4.5 Lasso loop, selection box, resize knob & floating action pill
         drawLassoOverlay(canvas)
+
+        // 4.8 Smart Scribble-to-Erase dissolve ripple
+        if (nowMs < scribbleEraseFlashUntilMs) {
+            val rem = ((scribbleEraseFlashUntilMs - nowMs) / 260f).coerceIn(0f, 1f)
+            val expand = (1f - rem) * 14f * resources.displayMetrics.density
+            scratchRect.set(
+                scribbleEraseFlashRect.left - expand,
+                scribbleEraseFlashRect.top - expand,
+                scribbleEraseFlashRect.right + expand,
+                scribbleEraseFlashRect.bottom + expand
+            )
+            val corner = 14f * resources.displayMetrics.density
+            scribbleFlashFillPaint.color = Color.argb((rem * 68f).toInt().coerceIn(0, 68), 244, 63, 94)
+            scribbleFlashRingPaint.color = Color.argb((rem * 210f).toInt().coerceIn(0, 210), 251, 113, 133)
+            canvas.drawRoundRect(scratchRect, corner, corner, scribbleFlashFillPaint)
+            canvas.drawRoundRect(scratchRect, corner, corner, scribbleFlashRingPaint)
+        }
 
         // 5. Capture shutter flash
         if (nowMs < shutterFlashUntilMs) {

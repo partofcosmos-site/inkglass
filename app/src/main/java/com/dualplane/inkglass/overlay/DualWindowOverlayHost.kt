@@ -1959,7 +1959,7 @@ class DualWindowOverlayHost(
         lateinit var scribbleSafetyPill: TextView
         fun syncSafetyPills() {
             val scOn = canvasView.scribbleToEraseEnabled
-            scribbleSafetyPill.text = if (scOn) "Scratch-Erase: ON" else "Scratch-Erase: OFF"
+            scribbleSafetyPill.text = if (scOn) "Scratch-Erase: Smart" else "Scratch-Erase: OFF"
             scribbleSafetyPill.setTextColor(if (scOn) 0xFFFDE68A.toInt() else ObsidianGlass.TEXT_SECONDARY)
             (scribbleSafetyPill.background as? GradientDrawable)?.apply {
                 setColor(if (scOn) 0x29F59E0B.toInt() else ObsidianGlass.BG_SURFACE)
@@ -1972,9 +1972,9 @@ class DualWindowOverlayHost(
             InkSettings.setScribbleToEraseEnabled(context, next)
             syncSafetyPills()
             showStatusBanner(
-                if (next) "Scratch-Erase ON (Strict)" else "Scratch-Erase OFF",
-                if (next) "4+ tight overlapping zig-zags erase" else "Normal writing will never auto-erase",
-                durationMs = 1500L
+                if (next) "Smart Scratch-Erase ON" else "Scratch-Erase OFF",
+                if (next) "Zig-zag 2+ passes over existing ink to erase" else "Normal writing will never auto-erase",
+                durationMs = 1600L
             )
         }
         syncSafetyPills()
