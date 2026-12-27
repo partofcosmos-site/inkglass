@@ -168,14 +168,16 @@ class DualWindowOverlayHost(
     private lateinit var beamPillBtn: TextView
     private val beamIo = Executors.newSingleThreadExecutor()
     @Volatile private var lastLoadedBeamId: String = ""
+    @Volatile private var overlayAttachedAtMs: Long = 0L
     @Volatile private var beamBusy: Boolean = false
     @Volatile private var consecutiveBeamFailures: Int = 0
     @Volatile private var lastBeamTransport: String = ""
     private val beamPollRunnable = object : Runnable {
         override fun run() {
             if (!isAttached) return
-            if (InkSettings.isBeamAutoReceiveEnabled(uiContext) && !beamBusy) {
-                pollBeamMetaAsync()
+            val autoRx = InkSettings.isBeamAutoReceiveEnabled(uiContext)
+            if ((autoRx || beamSheetView != null) && !beamBusy) {
+                pollBeamMetaAsync(allowAutoReceive = autoRx)
             }
             val nextDelayMs = when {
                 consecutiveBeamFailures == 0 -> 3000L
@@ -566,8 +568,12 @@ class DualWindowOverlayHost(
         syncPageBar()
         updateGlassBackground()
         onPassthroughModeChanged?.invoke(isPassthrough, isGlassPad)
+        overlayAttachedAtMs = System.currentTimeMillis()
+        lastLoadedBeamId = InkSettings.getLastLoadedBeamId(uiContext)
         handler.removeCallbacks(beamPollRunnable)
-        handler.postDelayed(beamPollRunnable, 1200L)
+        if (InkSettings.isBeamAutoReceiveEnabled(uiContext)) {
+            handler.postDelayed(beamPollRunnable, 2200L)
+        }
     }
 
     private fun registerDisplayTeardownGuard() {
@@ -3074,7 +3080,7 @@ class DualWindowOverlayHost(
         }
     }
 
-    private fun pollBeamMetaAsync() {
+    private fun pollBeamMetaAsync(allowAutoReceive: Boolean = InkSettings.isBeamAutoReceiveEnabled(uiContext)) {
         beamIo.execute {
             val wasConnected = (lastBeamConnected == true)
             val probe = InkBeamClient.probeStatus(uiContext)
@@ -3088,7 +3094,7 @@ class DualWindowOverlayHost(
                     if (isAttached) {
                         updateBeamPillAppearance(hasPhoto = canvasView.hasBackdropPhoto())
                         beamSheetView?.applyProbeResult(probe)
-                        if (reconnected) {
+                        if (reconnected && beamSheetView != null) {
                             showStatusBanner("Beam Reconnected", "Live via ${probe.transportLabel} (${probe.latencyMs}ms)", durationMs = 1500L)
                         }
                     }
@@ -3102,16 +3108,34 @@ class DualWindowOverlayHost(
                     }
                 }
             }
+            if (!allowAutoReceive) return@execute
             val meta = probe.meta ?: return@execute
-            if (meta.id.isBlank() || meta.id == lastLoadedBeamId) return@execute
-            // Auto-receive only photos beamed from a DIFFERENT device so we don't loop back our own pushes
-            if (meta.device.equals(InkBeamClient.deviceLabel(), ignoreCase = true)) {
-                lastLoadedBeamId = meta.id
+            if (!shouldAutoReceiveBeam(
+                    metaId = meta.id,
+                    lastLoadedId = lastLoadedBeamId,
+                    metaTsMs = meta.ts,
+                    attachedAtMs = overlayAttachedAtMs,
+                    metaSizeBytes = meta.size.toLong(),
+                    metaDevice = meta.device,
+                    localDevice = InkBeamClient.deviceLabel()
+                )
+            ) {
+                if (meta.id.isNotBlank() && meta.id != lastLoadedBeamId) {
+                    lastLoadedBeamId = meta.id
+                    InkSettings.setLastLoadedBeamId(uiContext, meta.id)
+                }
                 return@execute
             }
             val fetched = InkBeamClient.fetchLatestBitmapDetailed(uiContext)
             if (!fetched.ok || fetched.bitmap == null || fetched.meta == null) return@execute
+            if (fetched.bitmap.width < 64 || fetched.bitmap.height < 64) {
+                fetched.bitmap.recycle()
+                lastLoadedBeamId = fetched.meta.id
+                InkSettings.setLastLoadedBeamId(uiContext, fetched.meta.id)
+                return@execute
+            }
             lastLoadedBeamId = fetched.meta.id
+            InkSettings.setLastLoadedBeamId(uiContext, fetched.meta.id)
             handler.post {
                 if (!isAttached) {
                     fetched.bitmap.recycle()
@@ -3357,4 +3381,31 @@ class DualWindowOverlayHost(
         )
     }
 
+
+    companion object {
+        const val BEAM_AUTO_RECEIVE_FRESH_WINDOW_MS = 10_000L
+        const val BEAM_AUTO_RECEIVE_MIN_BYTES = 1024L
+
+        /**
+         * Pure-Kotlin guard preventing stale, already-loaded, self-sent, or tiny test-probe
+         * relay images from hijacking InkGlass when the overlay opens (e.g. via Volume Up+Down).
+         */
+        fun shouldAutoReceiveBeam(
+            metaId: String,
+            lastLoadedId: String,
+            metaTsMs: Long,
+            attachedAtMs: Long,
+            metaSizeBytes: Long,
+            metaDevice: String,
+            localDevice: String
+        ): Boolean {
+            if (metaId.isBlank() || metaId == lastLoadedId) return false
+            if (metaDevice.equals(localDevice, ignoreCase = true)) return false
+            if (metaSizeBytes in 1L until BEAM_AUTO_RECEIVE_MIN_BYTES) return false
+            if (metaTsMs > 0L && attachedAtMs > 0L && metaTsMs < attachedAtMs - BEAM_AUTO_RECEIVE_FRESH_WINDOW_MS) {
+                return false
+            }
+            return true
+        }
+    }
 }

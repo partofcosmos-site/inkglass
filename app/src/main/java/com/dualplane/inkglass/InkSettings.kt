@@ -21,6 +21,7 @@ object InkSettings {
     private const val KEY_EDGE_Y_FRAC = "edge_peek_y_frac"
     private const val KEY_BEAM_RELAY_URL = "beam_relay_url"
     private const val KEY_BEAM_AUTO_RECEIVE = "beam_auto_receive"
+    private const val KEY_BEAM_LAST_LOADED_ID = "beam_last_loaded_id"
     private const val KEY_SELECTED_BRAIN_TIER = "selected_brain_tier"
     private const val KEY_AUTO_COMPACT = "auto_compact_enabled"
     private const val KEY_CAP_PEN_MODE = "capacitive_pen_mode_enabled"
@@ -99,7 +100,14 @@ object InkSettings {
     }
 
     fun isBeamAutoReceiveEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_BEAM_AUTO_RECEIVE, true)
+        prefs(context).getBoolean(KEY_BEAM_AUTO_RECEIVE, false)
+
+    fun getLastLoadedBeamId(context: Context): String =
+        prefs(context).getString(KEY_BEAM_LAST_LOADED_ID, "")?.trim().orEmpty()
+
+    fun setLastLoadedBeamId(context: Context, id: String) {
+        prefs(context).edit().putString(KEY_BEAM_LAST_LOADED_ID, id.trim()).apply()
+    }
 
     fun setBeamAutoReceiveEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_BEAM_AUTO_RECEIVE, enabled).apply()

@@ -218,6 +218,14 @@ class SpenGestureEngine {
     fun hasPendingSingleHoverClick(): Boolean = pendingSingleHoverClickMs > 0L
 
     /**
+     * True while the user has pressed or just released Hover Click #1 and may be mid-double-click
+     * (within DOUBLE_CLICK_WINDOW_MS). Used by InkAccessibilityService to keep SOURCE_STYLUS alive
+     * even if Samsung SpenGestureManagerService pops up Air Command on Click #1.
+     */
+    fun isAwaitingSecondHoverClick(nowMs: Long): Boolean =
+        hoverButtonDown || (lastHoverReleaseMs > 0L && (nowMs - lastHoverReleaseMs) in 0L..DOUBLE_CLICK_WINDOW_MS)
+
+    /**
      * Feed stylus tip ACTION_DOWN.
      * Returns true if this touch is a Click-Then-Tap candidate (so caller can suppress an accidental ink dot).
      */

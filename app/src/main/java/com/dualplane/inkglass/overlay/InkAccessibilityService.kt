@@ -59,6 +59,7 @@ class InkAccessibilityService : AccessibilityService() {
     private val spenGestureEngine = SpenGestureEngine()
     private var nativeSpenYieldActive = false
     private var nativeSpenWindowActive = false
+    private var airCommandOpenedInGraceWindow = false
     private var suppressClickTapDot = false
     private var pendingSingleHoverClickRunnable: Runnable? = null
     private var nativeSpenYieldReleaseRunnable: Runnable? = null
@@ -292,7 +293,8 @@ class InkAccessibilityService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY || code == KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY) {
-            if (host != null && overlayWindowVisible && stylusSplitCapableActive && stylusStandbyActive &&
+            if (host != null && overlayWindowVisible && stylusSplitCapableActive &&
+                (stylusStandbyActive || airCommandOpenedInGraceWindow) &&
                 event.repeatCount == 0 && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
             ) {
                 val profile = InkSettings.getSpenSwitchGesture(this)
@@ -401,8 +403,16 @@ class InkAccessibilityService : AccessibilityService() {
             host?.setSensitiveYield(true)
             return
         }
-        // Native Samsung S Pen Coexistence: auto-yield SOURCE_STYLUS when Air Command or S Pen Pro opens
+        // Native Samsung S Pen Coexistence: auto-yield SOURCE_STYLUS when Air Command or S Pen Pro opens,
+        // EXCEPT during the 600ms hover double-click grace window so Click #2 still reaches InkGlass
+        // and auto-dismisses the transient Air Command popup instead of getting swallowed by it!
         if (InkSettings.isNativeSpenCoexistenceEnabled(this) && OverlayCoexistenceProtocol.isNativeSpenSystemWindow(pkg)) {
+            val nowMs = SystemClock.uptimeMillis()
+            if (spenGestureEngine.isAwaitingSecondHoverClick(nowMs)) {
+                airCommandOpenedInGraceWindow = true
+                Log.i("InkGlassSpen", "air_cmd_deferred_for_double_click pkg=$pkg")
+                return
+            }
             if (!nativeSpenWindowActive) {
                 nativeSpenWindowActive = true
                 syncStylusInterceptionState()
@@ -412,6 +422,7 @@ class InkAccessibilityService : AccessibilityService() {
         if (pkg == "com.android.systemui") return
 
         // Normal foreground app resumed -> restore overlay & stylus interception seamlessly
+        airCommandOpenedInGraceWindow = false
         if (nativeSpenWindowActive) {
             nativeSpenWindowActive = false
             syncStylusInterceptionState()
@@ -513,6 +524,7 @@ class InkAccessibilityService : AccessibilityService() {
         stylusSplitCapableActive = stylusSplitCapable
         nativeSpenYieldActive = false
         nativeSpenWindowActive = false
+        airCommandOpenedInGraceWindow = false
         suppressClickTapDot = false
         spenGestureEngine.reset()
         host = DualWindowOverlayHost(
@@ -559,6 +571,7 @@ class InkAccessibilityService : AccessibilityService() {
         stylusSplitCapableActive = false
         nativeSpenYieldActive = false
         nativeSpenWindowActive = false
+        airCommandOpenedInGraceWindow = false
         suppressClickTapDot = false
         spenGestureEngine.reset()
         updateStylusInterception(enableStylusSplit = false)
@@ -625,7 +638,15 @@ class InkAccessibilityService : AccessibilityService() {
         val h = host ?: return
         cancelPendingSingleHoverClick()
         cancelNativeSpenYieldRelease()
+        val dismissAirCmd = airCommandOpenedInGraceWindow || nativeSpenWindowActive
+        airCommandOpenedInGraceWindow = false
+        nativeSpenWindowActive = false
         nativeSpenYieldActive = false
+        if (dismissAirCmd) {
+            Log.i("InkGlassSpen", "dismissing_transient_air_command_on_double_click")
+            runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+            mainHandler.postDelayed({ syncStylusInterceptionState() }, 60L)
+        }
         h.toolbarView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         h.togglePrimaryMode()
     }
@@ -634,6 +655,10 @@ class InkAccessibilityService : AccessibilityService() {
         val h = host ?: return
         if (!InkSettings.isNativeSpenCoexistenceEnabled(this)) return
         cancelNativeSpenYieldRelease()
+        if (airCommandOpenedInGraceWindow) {
+            airCommandOpenedInGraceWindow = false
+            nativeSpenWindowActive = true
+        }
         nativeSpenYieldActive = true
         syncStylusInterceptionState()
         h.showNativeSpenYieldBanner(durationMs / 1000f)
