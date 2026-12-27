@@ -239,7 +239,21 @@ class MainActivity : Activity() {
                 InkSettings.setStylusHoverWakeEnabled(this, it)
                 InkAccessibilityService.instance?.syncStylusHoverCorner()
             })
+            trigCard.addView(makeDivider(dp))
+            trigCard.addView(makeSwitchRow(
+                title = "S Pen Side-Button Eraser",
+                subtitle = "Hold barrel button to erase (220ms grip-slip guard; turn off if grip hits button)",
+                checked = InkSettings.isSpenButtonEraserEnabled(this),
+                dp = dp
+            ) { InkSettings.setSpenButtonEraserEnabled(this, it) })
         }
+        trigCard.addView(makeDivider(dp))
+        trigCard.addView(makeSwitchRow(
+            title = "Scribble-to-Erase (Strict)",
+            subtitle = "Off by default on tablets; requires 4+ tight overlapping zig-zags so normal writing never erases",
+            checked = InkSettings.isScribbleToEraseEnabled(this, deviceHasStylus),
+            dp = dp
+        ) { InkSettings.setScribbleToEraseEnabled(this, it) })
         root.addView(trigCard)
 
         // === CAPACITIVE PEN CALIBRATION (PASSIVE STYLUS PARALLAX + PALM GUARD) ===

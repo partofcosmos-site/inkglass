@@ -326,7 +326,7 @@ class EdgePeekHandleView(context: Context) : View(context) {
         }
 
         val modeCol = mode.color
-        val activeBorderCol = if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) {
+        val activeBorderCol = if (eraserActive && (mode == ScrollDrawPillView.Mode.DRAW || mode == ScrollDrawPillView.Mode.SPEN_SPLIT)) {
             ObsidianGlass.SEMANTIC_CORAL
         } else {
             modeCol
@@ -347,7 +347,7 @@ class EdgePeekHandleView(context: Context) : View(context) {
         canvas.clipPath(pillPath)
 
         // Subtle active glow wash on the active slot (Slot 2 for Draw/Scroll, Slot 3 for Eraser)
-        if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) {
+        if (eraserActive && (mode == ScrollDrawPillView.Mode.DRAW || mode == ScrollDrawPillView.Mode.SPEN_SPLIT)) {
             zoneWashPaint.color = Color.argb(48, Color.red(ObsidianGlass.SEMANTIC_CORAL), Color.green(ObsidianGlass.SEMANTIC_CORAL), Color.blue(ObsidianGlass.SEMANTIC_CORAL))
             canvas.drawRect(0f, y2, w, y3, zoneWashPaint)
         } else {
@@ -371,7 +371,7 @@ class EdgePeekHandleView(context: Context) : View(context) {
 
         // Active accent rail on inner edge of the active slot
         val railX = if (snappedRight) 2.2f * dp else w - 2.2f * dp
-        if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) {
+        if (eraserActive && (mode == ScrollDrawPillView.Mode.DRAW || mode == ScrollDrawPillView.Mode.SPEN_SPLIT)) {
             railPaint.color = ObsidianGlass.SEMANTIC_CORAL
             canvas.drawLine(railX, y2 + 6f * dp, railX, y3 - 6f * dp, railPaint)
         } else {
@@ -405,7 +405,7 @@ class EdgePeekHandleView(context: Context) : View(context) {
 
         // === SLOT 2: DRAW / SCROLL Mode Toggle ===
         val cy2 = (y1 + y2) * 0.5f
-        iconStrokePaint.color = if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) ObsidianGlass.TEXT_MUTED else modeCol
+        iconStrokePaint.color = if (eraserActive && (mode == ScrollDrawPillView.Mode.DRAW || mode == ScrollDrawPillView.Mode.SPEN_SPLIT)) ObsidianGlass.TEXT_MUTED else modeCol
         when (mode) {
             ScrollDrawPillView.Mode.DRAW -> {
                 val s = 4.8f * dp
@@ -456,7 +456,7 @@ class EdgePeekHandleView(context: Context) : View(context) {
 
         // === SLOT 3: Visible 1-Tap ERASER ===
         val cy3 = (y2 + y3) * 0.5f
-        val erCol = if (eraserActive && mode == ScrollDrawPillView.Mode.DRAW) ObsidianGlass.SEMANTIC_CORAL else ObsidianGlass.TEXT_SECONDARY
+        val erCol = if (eraserActive && (mode == ScrollDrawPillView.Mode.DRAW || mode == ScrollDrawPillView.Mode.SPEN_SPLIT)) ObsidianGlass.SEMANTIC_CORAL else ObsidianGlass.TEXT_SECONDARY
         iconStrokePaint.color = erCol
         val es = 5.4f * dp
         iconPath.reset()

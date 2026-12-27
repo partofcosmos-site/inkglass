@@ -29,6 +29,8 @@ object InkSettings {
     private const val KEY_CAP_PALM_MAX_MAJOR_PX = "capacitive_palm_max_major_px"
     private const val KEY_DOCK_WIDTH_DP = "dock_width_dp"
     private const val KEY_DOCK_SCALE = "dock_scale"
+    private const val KEY_SCRIBBLE_ERASE = "scribble_to_erase_enabled"
+    private const val KEY_SPEN_BTN_ERASER = "spen_button_eraser_enabled"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -191,6 +193,27 @@ object InkSettings {
             .remove(KEY_DOCK_WIDTH_DP)
             .remove(KEY_DOCK_SCALE)
             .apply()
+    }
+
+
+    fun isScribbleToEraseEnabled(context: Context, hasHardwareStylus: Boolean): Boolean {
+        val p = prefs(context)
+        if (!p.contains(KEY_SCRIBBLE_ERASE)) {
+            // Default OFF on hardware stylus tablets to eliminate accidental erasure while writing
+            return !hasHardwareStylus
+        }
+        return p.getBoolean(KEY_SCRIBBLE_ERASE, !hasHardwareStylus)
+    }
+
+    fun setScribbleToEraseEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SCRIBBLE_ERASE, enabled).apply()
+    }
+
+    fun isSpenButtonEraserEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SPEN_BTN_ERASER, true)
+
+    fun setSpenButtonEraserEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SPEN_BTN_ERASER, enabled).apply()
     }
 
     fun hasAiConfigured(context: Context): Boolean =

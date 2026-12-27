@@ -7,6 +7,7 @@ import com.dualplane.inkglass.ink.InkCanvasView
 import com.dualplane.inkglass.ink.InkStroke
 import com.dualplane.inkglass.ink.LiquidInkBuilder
 import com.dualplane.inkglass.ink.OneEuroFilter
+import com.dualplane.inkglass.ink.ScribbleEraserDetector
 import com.dualplane.inkglass.ink.ShapeSnapper
 import com.dualplane.inkglass.ink.SnappedGeometry
 import com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine
@@ -414,4 +415,51 @@ class InkGlassEngineTest {
         assertFalse(OverlayCoexistenceProtocol.isSensitiveSystemWindow("com.google.android.youtube", "com.google.android.apps.youtube.app.watchwhile.MainActivity"))
     }
 
+
+    @Test
+    fun scribbleEraserRejectsFastHandwritingAndDetectsTrueOverlappingScratchOut() {
+        fun makePolyline(coords: List<Pair<Float, Float>>, stepMs: Long = 18L): List<StrokePoint> {
+            val out = ArrayList<StrokePoint>()
+            var tNs = 1_000_000_000L
+            for (i in 0 until coords.size - 1) {
+                val (x0, y0) = coords[i]
+                val (x1, y1) = coords[i + 1]
+                for (k in 0 until 4) {
+                    val f = k / 4f
+                    out.add(StrokePoint(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 0.7f, tNs))
+                    tNs += stepMs * 1_000_000L
+                }
+            }
+            val (lx, ly) = coords.last()
+            out.add(StrokePoint(lx, ly, 0.7f, tNs))
+            return out
+        }
+
+        // 1. Fast cursive "m" / "w" / "mmmm" advancing left-to-right at tablet density (2.0f) MUST NOT erase
+        val cursiveM = makePolyline(listOf(
+            100f to 160f, 105f to 110f, 125f to 160f, 130f to 110f,
+            150f to 160f, 155f to 110f, 175f to 160f
+        ), stepMs = 12L)
+        assertFalse("Cursive 'm' must never trigger scratch-out", ScribbleEraserDetector.isScratchOut(cursiveM, density = 2.0f))
+
+        val cursiveW = makePolyline(listOf(
+            100f to 100f, 118f to 160f, 136f to 110f, 154f to 160f, 172f to 100f
+        ), stepMs = 14L)
+        assertFalse("Letter 'W' must never trigger scratch-out", ScribbleEraserDetector.isScratchOut(cursiveW, density = 2.0f))
+
+        val longCursiveMmmm = makePolyline(listOf(
+            50f to 150f, 65f to 100f, 80f to 150f, 95f to 100f,
+            110f to 150f, 125f to 100f, 140f to 150f, 155f to 100f, 170f to 150f
+        ), stepMs = 10L)
+        assertFalse("Advancing cursive 'mmmm' must never trigger scratch-out", ScribbleEraserDetector.isScratchOut(longCursiveMmmm, density = 2.0f))
+
+        // 2. Intentional dense overlapping back-and-forth scratch-out over the same spot MUST trigger
+        val trueScratch = makePolyline(listOf(
+            200f to 200f, 320f to 208f,
+            202f to 218f, 322f to 224f,
+            200f to 234f, 318f to 240f,
+            204f to 248f
+        ), stepMs = 14L)
+        assertTrue("Dense overlapping scratch-out should trigger", ScribbleEraserDetector.isScratchOut(trueScratch, density = 2.0f))
+    }
 }

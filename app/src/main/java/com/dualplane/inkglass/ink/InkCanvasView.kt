@@ -248,6 +248,8 @@ class InkCanvasView(context: Context) : View(context) {
     var onSelectionFeedback: ((title: String, subtitle: String) -> Unit)? = null
     var onTwoFingerScrollRequested: ((x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) -> Unit)? = null
     var scribbleToEraseEnabled: Boolean = true
+    var spenButtonEraserEnabled: Boolean = true
+    private var lastStylusInkUpTimeMs: Long = 0L
     var multiFingerGesturesEnabled: Boolean = true
 
     // Phone hardware barrel-button eraser (hold Volume Down while overlay is visible)
@@ -993,9 +995,11 @@ class InkCanvasView(context: Context) : View(context) {
             offsetX = -screenLoc[0].toFloat() + capOffsetX; offsetY = -screenLoc[1].toFloat() + capOffsetY
         }
 
+        val barrelEraserPressed = isStylus && spenButtonEraserEnabled &&
+            (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
         val isLassoTouch = activeBrush == BrushType.LASSO &&
             toolType != MotionEvent.TOOL_TYPE_ERASER &&
-            !(isStylus && (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0)
+            !barrelEraserPressed
         if (isLassoTouch) {
             return handleLassoMotionEvent(event, offsetX, offsetY)
         }
@@ -1015,10 +1019,12 @@ class InkCanvasView(context: Context) : View(context) {
                 multiTouchMoved = false
                 strokeDownTimeMs = event.eventTime
                 activePointerId = event.getPointerId(0)
+                val rapidGripSlip = lastStylusInkUpTimeMs > 0L &&
+                    (event.eventTime - lastStylusInkUpTimeMs) in 1L..220L
                 activeBrushEffective = when {
                     toolType == MotionEvent.TOOL_TYPE_ERASER -> BrushType.ERASER
                     hardwareEraserHeld -> BrushType.ERASER
-                    isStylus && (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 -> BrushType.ERASER
+                    barrelEraserPressed && !rapidGripSlip -> BrushType.ERASER
                     else -> activeBrush
                 }
                 when {
@@ -1294,18 +1300,28 @@ class InkCanvasView(context: Context) : View(context) {
                         else -> Unit
                     }
 
-                    // Scribble-to-Erase (Scratch-Out): zig-zagging over existing strokes erases them instantly without switching tools!
+                    // Scribble-to-Erase (Scratch-Out): strict dp-normalized back-and-forth scribble over existing strokes
                     var consumedByScribble = false
+                    val densityLocal = resources.displayMetrics.density
                     if (scribbleToEraseEnabled && finalSnapped == null &&
                         (activeBrushEffective == BrushType.PEN || activeBrushEffective == BrushType.FOUNTAIN) &&
                         strokes.isNotEmpty() &&
-                        ScribbleEraserDetector.isScratchOut(finalPts)
+                        ScribbleEraserDetector.isScratchOut(finalPts, densityLocal)
                     ) {
-                        val hitRadius = (baseStrokeWidth * 2.6f).coerceAtLeast(22f)
+                        val hitRadius = (baseStrokeWidth * 2.2f).coerceAtLeast(16f * densityLocal)
                         val rSq = hitRadius * hitRadius
+                        val nowUptimeMs = SystemClock.uptimeMillis()
                         val hitStrokes = strokes.filter { existing ->
                             if (existing.snapped is SnappedGeometry.SpotlightRect) return@filter false
-                            finalPts.any { sp -> hitTestStroke(existing, sp.x, sp.y, rSq, hitRadius) }
+                            if (nowUptimeMs - existing.createdAtMs < 350L) return@filter false
+                            var hits = 0
+                            for (sp in finalPts) {
+                                if (hitTestStroke(existing, sp.x, sp.y, rSq, hitRadius)) {
+                                    hits++
+                                    if (hits >= 2) break
+                                }
+                            }
+                            hits >= 2
                         }
                         if (hitStrokes.isNotEmpty()) {
                             val hitIds = hitStrokes.map { it.id }.toSet()
@@ -1345,6 +1361,9 @@ class InkCanvasView(context: Context) : View(context) {
                             ephemeralFadeMs = if (ephemeral) 2600L else 0L,
                             cachedRibbonPath = cachedRibbon
                         )
+                        if (isStylus) {
+                            lastStylusInkUpTimeMs = event.eventTime
+                        }
                         strokes.add(stroke)
                         if (!ephemeral) {
                             pushUndoInternal(UndoCommand.AddStroke(stroke), clearRedo = true)

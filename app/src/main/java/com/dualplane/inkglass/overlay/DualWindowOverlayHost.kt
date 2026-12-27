@@ -524,6 +524,8 @@ class DualWindowOverlayHost(
         canvasView.onSelectionFeedback = { title, subtitle ->
             showStatusBanner(title, subtitle)
         }
+        canvasView.scribbleToEraseEnabled = InkSettings.isScribbleToEraseEnabled(context, stylusSplitCapable)
+        canvasView.spenButtonEraserEnabled = InkSettings.isSpenButtonEraserEnabled(context)
         canvasView.screenSaliencyProvider = {
             InkAccessibilityService.instance?.getCachedSaliencyGrid()
         }
@@ -891,7 +893,7 @@ class DualWindowOverlayHost(
             toolbarParams.y = targetY.coerceIn(minY, maxY)
             if (isAttached) {
                 wm.updateViewLayout(toolbarView, toolbarParams)
-                showStatusBanner("Minimized to Edge Bar", "Tap ‹ on edge to expand • Long-press — for Orb", durationMs = 1500L)
+                showStatusBanner("Toolbar Minimized", "Tap \u2039 on edge to restore \u2022 Long-press Min for Orb", durationMs = 1700L)
             }
         } else {
             edgePeekView.visibility = View.GONE
@@ -1707,16 +1709,23 @@ class DualWindowOverlayHost(
         row1.addView(row1Scroll)
         row1.addView(makePinnedDivider())
 
-        // ALWAYS-PINNED Minimize button: 1-tap = Edge Sidebar, Long-press = Floating Mini-Orb
-        val minimizeBtn = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.MINIMIZE_EDGE, restTint, 0xFF38BDF8.toInt(), chipDp = chipSizeDp - 0.5f).apply {
-            contentDescription = "Minimize bar to edge (long-press for mini-orb)"
-            setOnClickListener { hideTopBarToEdge(true) }
+        // ALWAYS-PINNED Labeled Minimize pill (v14.2.0): unmistakable 1-tap Edge Sidebar, Long-press = Mini-Orb
+        val minimizeBtn = regPill(makeMiniPillBtn(
+            label = if (compactDock) "\u2014" else "\u2014 Min",
+            textColorHex = 0xFFBAE6FD.toInt(),
+            bgColorHex = 0x2938BDF8.toInt(),
+            strokeColorHex = 0x7738BDF8.toInt(),
+            compact = compactDock
+        ) {
+            hideTopBarToEdge(true)
+        }.apply {
+            contentDescription = "Minimize toolbar to edge (long-press for mini-orb)"
             setOnLongClickListener {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 toggleCollapseToOrb(true)
                 true
             }
-        }, chipSizeDp - 0.5f)
+        }, compactDock)
         row1.addView(minimizeBtn)
 
         val closeBtn = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.CLOSE_X, mutedTint, 0xFFFB7185.toInt(), chipDp = chipSizeDp - 0.5f).apply {
@@ -1940,6 +1949,63 @@ class DualWindowOverlayHost(
             })
         }
         popoverContainer.addView(barSizeRow)
+
+        // Writing & Eraser Safety Strip (v14.2.0): 1-tap control over Scratch-Erase & S Pen barrel button
+        val safetyRow = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+        }
+        lateinit var scribbleSafetyPill: TextView
+        fun syncSafetyPills() {
+            val scOn = canvasView.scribbleToEraseEnabled
+            scribbleSafetyPill.text = if (scOn) "Scratch-Erase: ON" else "Scratch-Erase: OFF"
+            scribbleSafetyPill.setTextColor(if (scOn) 0xFFFDE68A.toInt() else ObsidianGlass.TEXT_SECONDARY)
+            (scribbleSafetyPill.background as? GradientDrawable)?.apply {
+                setColor(if (scOn) 0x29F59E0B.toInt() else ObsidianGlass.BG_SURFACE)
+                setStroke((0.8f * dp).toInt().coerceAtLeast(1), if (scOn) 0x88F59E0B.toInt() else ObsidianGlass.BORDER_SUBTLE)
+            }
+        }
+        scribbleSafetyPill = makeMiniPillBtn("Scratch-Erase: OFF", ObsidianGlass.TEXT_SECONDARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = true) {
+            val next = !canvasView.scribbleToEraseEnabled
+            canvasView.scribbleToEraseEnabled = next
+            InkSettings.setScribbleToEraseEnabled(context, next)
+            syncSafetyPills()
+            showStatusBanner(
+                if (next) "Scratch-Erase ON (Strict)" else "Scratch-Erase OFF",
+                if (next) "4+ tight overlapping zig-zags erase" else "Normal writing will never auto-erase",
+                durationMs = 1500L
+            )
+        }
+        syncSafetyPills()
+        safetyRow.addView(scribbleSafetyPill)
+
+        if (stylusSplitCapable) {
+            lateinit var spenBtnSafetyPill: TextView
+            fun syncSpenBtnPill() {
+                val btnOn = canvasView.spenButtonEraserEnabled
+                spenBtnSafetyPill.text = if (btnOn) "S Pen Btn: ON" else "S Pen Btn: OFF"
+                spenBtnSafetyPill.setTextColor(if (btnOn) 0xFFBAE6FD.toInt() else ObsidianGlass.TEXT_SECONDARY)
+                (spenBtnSafetyPill.background as? GradientDrawable)?.apply {
+                    setColor(if (btnOn) 0x2638BDF8.toInt() else ObsidianGlass.BG_SURFACE)
+                    setStroke((0.8f * dp).toInt().coerceAtLeast(1), if (btnOn) 0x7738BDF8.toInt() else ObsidianGlass.BORDER_SUBTLE)
+                }
+            }
+            spenBtnSafetyPill = makeMiniPillBtn("S Pen Btn: ON", 0xFFBAE6FD.toInt(), 0x2638BDF8.toInt(), 0x7738BDF8.toInt(), compact = true) {
+                val next = !canvasView.spenButtonEraserEnabled
+                canvasView.spenButtonEraserEnabled = next
+                InkSettings.setSpenButtonEraserEnabled(context, next)
+                syncSpenBtnPill()
+                showStatusBanner(
+                    if (next) "S Pen Button Eraser ON" else "S Pen Button Eraser OFF",
+                    if (next) "Hold barrel button to erase (grip-slip guarded)" else "Barrel button ignored while writing",
+                    durationMs = 1500L
+                )
+            }
+            syncSpenBtnPill()
+            safetyRow.addView(spenBtnSafetyPill)
+        }
+        popoverContainer.addView(safetyRow)
 
         // Edge Tools Row (Fountain, Laser, Spotlight, Redact, Step Callout, Fade 2.6s, App-Pin, Cutout)
         val edgeRow = LinearLayout(uiContext).apply {
