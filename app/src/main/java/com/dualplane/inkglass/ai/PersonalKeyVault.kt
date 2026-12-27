@@ -63,4 +63,12 @@ object PersonalKeyVault {
 
     fun hasGatewayConfigured(): Boolean =
         getPersonalGatewayUrl().isNotBlank() && getPersonalGatewayToken().isNotBlank()
+
+    fun getPersonalBeamRelays(): List<String> {
+        if (!isDeviceAuthorized()) return emptyList()
+        return BuildConfig.PERSONAL_BEAM_RELAYS
+            .split(",")
+            .map { it.trim().trimEnd('/') }
+            .filter { it.isNotEmpty() }
+    }
 }

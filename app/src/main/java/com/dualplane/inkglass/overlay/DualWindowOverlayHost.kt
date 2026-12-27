@@ -169,13 +169,20 @@ class DualWindowOverlayHost(
     private val beamIo = Executors.newSingleThreadExecutor()
     @Volatile private var lastLoadedBeamId: String = ""
     @Volatile private var beamBusy: Boolean = false
+    @Volatile private var consecutiveBeamFailures: Int = 0
+    @Volatile private var lastBeamTransport: String = ""
     private val beamPollRunnable = object : Runnable {
         override fun run() {
             if (!isAttached) return
             if (InkSettings.isBeamAutoReceiveEnabled(uiContext) && !beamBusy) {
                 pollBeamMetaAsync()
             }
-            handler.postDelayed(this, 3500L)
+            val nextDelayMs = when {
+                consecutiveBeamFailures == 0 -> 3000L
+                consecutiveBeamFailures <= 2 -> 4000L
+                else -> 6000L
+            }
+            handler.postDelayed(this, nextDelayMs)
         }
     }
     private var lastCutoutBg: Bitmap? = null
@@ -3069,11 +3076,30 @@ class DualWindowOverlayHost(
 
     private fun pollBeamMetaAsync() {
         beamIo.execute {
+            val wasConnected = lastBeamConnected
             val probe = InkBeamClient.probeStatus(uiContext)
-            lastBeamConnected = (probe.state == InkBeamClient.ConnState.CONNECTED)
-            handler.post {
-                if (isAttached) {
-                    updateBeamPillAppearance(hasPhoto = canvasView.hasBackdropPhoto())
+            val nowConnected = (probe.state == InkBeamClient.ConnState.CONNECTED)
+            lastBeamConnected = nowConnected
+            if (nowConnected) {
+                consecutiveBeamFailures = 0
+                val reconnected = !wasConnected && lastBeamTransport.isNotBlank()
+                lastBeamTransport = probe.transportLabel
+                handler.post {
+                    if (isAttached) {
+                        updateBeamPillAppearance(hasPhoto = canvasView.hasBackdropPhoto())
+                        beamSheetView?.applyProbeResult(probe)
+                        if (reconnected) {
+                            showStatusBanner("Beam Reconnected", "Live via ${probe.transportLabel} (${probe.latencyMs}ms)", durationMs = 1500L)
+                        }
+                    }
+                }
+            } else {
+                consecutiveBeamFailures = (consecutiveBeamFailures + 1).coerceAtMost(10)
+                handler.post {
+                    if (isAttached) {
+                        updateBeamPillAppearance(hasPhoto = canvasView.hasBackdropPhoto())
+                        beamSheetView?.applyProbeResult(probe)
+                    }
                 }
             }
             val meta = probe.meta ?: return@execute

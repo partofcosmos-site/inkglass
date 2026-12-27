@@ -156,7 +156,12 @@ object InkAiClient {
         return out.toList()
     }
 
-    private fun buildSystemPrompt(tier: BrainTier): String {
+    internal fun buildSystemPrompt(tier: BrainTier, modePipeline: AiModePipeline? = null): String {
+        val modeBlock = if (modePipeline != null) {
+            "\n" + modePipeline.systemDirective + "\n"
+        } else {
+            ""
+        }
         val rigor = when (tier) {
             BrainTier.DEEP ->
                 "Work from first principles. Derive every step cleanly, verify signs, units, dimensional consistency, and boundary/edge cases before writing the final result, and note any hidden assumption or trap. "
@@ -172,7 +177,8 @@ object InkAiClient {
             "NEVER hallucinate a problem if none is visible — address the exact text, equation, code, diagram, or UI on screen. " +
             "Zero filler openers, zero sycophancy, zero generic disclaimers. " +
             rigor +
-            "Lead immediately with the direct answer or core takeaway, then concise numbered steps. " +
+            modeBlock +
+            "Lead immediately with the direct answer or core takeaway. " +
             "Format math with clean LaTeX (\$...\$ inline, \$\$...\$\$ display) and Markdown (**bold**, bullets, compact tables) for KaTeX."
     }
 
@@ -219,6 +225,7 @@ object InkAiClient {
         compositeBitmap: Bitmap,
         userPrompt: String,
         tier: BrainTier = BrainTier.BALANCED,
+        modePipeline: AiModePipeline? = null,
         history: List<Pair<String, String>> = emptyList(),
         onThinking: ((status: String) -> Unit)? = null,
         onDelta: (delta: String, fullRawText: String) -> Unit,
@@ -250,7 +257,7 @@ object InkAiClient {
             return handle
         }
 
-        val systemPrompt = buildSystemPrompt(tier)
+        val systemPrompt = buildSystemPrompt(tier, modePipeline)
 
         executor.execute {
             try {

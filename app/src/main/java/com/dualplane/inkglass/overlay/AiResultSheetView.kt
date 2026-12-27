@@ -82,52 +82,14 @@ class AiResultSheetView(
         val prompt: String
     )
 
-    private val modes = listOf(
+    private val modes = com.dualplane.inkglass.ai.AiModePipeline.entries.map { p ->
         StudioMode(
-            id = "solve",
-            label = "Solve",
-            accentColor = 0xFFF4F4F5.toInt(),
-            prompt = "Look directly at what is circled, highlighted, or written on this screen (or the main visible content). " +
-                "Give the direct answer immediately, then clean concise steps. Never invent content not on screen."
-        ),
-        StudioMode(
-            id = "deep",
-            label = "Deep Work",
-            accentColor = 0xFFF4F4F5.toInt(),
-            prompt = "Perform a rigorous first-principles Deep Work analysis of what is on this screen. " +
-                "1) State the final result or verdict upfront. " +
-                "2) Derive every step cleanly with full mathematical/logical rigor, dimensional/sign checks, and boundary cases. " +
-                "3) Flag any hidden trap, counterexample, or alternative method."
-        ),
-        StudioMode(
-            id = "research",
-            label = "Research",
-            accentColor = 0xFF22C55E.toInt(),
-            prompt = "Run a live-grounded Deep Research check on the topic, claim, paper, product, or problem visible on this screen. " +
-                "Verify exact facts, dates, figures, or current specs via Google Search, synthesize key findings cleanly, and flag anything outdated or disputed."
-        ),
-        StudioMode(
-            id = "grade",
-            label = "Check Ink",
-            accentColor = 0xFFF4F4F5.toInt(),
-            prompt = "Inspect my handwritten steps on this screen. " +
-                "1) State clearly: Correct, Almost, or Mistake Found. " +
-                "2) Point out the exact line/sign/unit error if any. " +
-                "3) Give only the minimal fix so I can continue writing."
-        ),
-        StudioMode(
-            id = "explain",
-            label = "Explain",
-            accentColor = 0xFFF4F4F5.toInt(),
-            prompt = "Explain the core concept, formula, or diagram visible on this screen with crisp intuition, key takeaways, and zero fluff."
-        ),
-        StudioMode(
-            id = "code",
-            label = "Code / Fix",
-            accentColor = 0xFFF4F4F5.toInt(),
-            prompt = "Inspect any code, error message, or technical expression visible on this screen. Identify the exact bug or meaning and provide the minimal working fix."
+            id = p.id,
+            label = p.label,
+            accentColor = p.accentColor,
+            prompt = p.defaultUserPrompt
         )
-    )
+    }
 
     private val quickFollowUps = listOf(
         QuickFollowUp("Simpler", "Explain that again more simply and intuitively in 3-4 short lines."),
@@ -599,7 +561,7 @@ class AiResultSheetView(
                     val typed = followUpInput.text?.toString()?.trim().orEmpty()
                     val handoffPrompt = typed.ifBlank { lastPrompt }
                     setState(SheetState.MINIMIZED)
-                    GeminiAppHandoff.sendToSpecificAiApp(context, currentBitmap, target.packageName, target.label, handoffPrompt)
+                    GeminiAppHandoff.sendToSpecificAiApp(context, currentBitmap, target.packageName, target.label, handoffPrompt, computePopupLaunchBounds())
                 }
             }
             appRow.addView(appPill)
@@ -797,7 +759,7 @@ class AiResultSheetView(
             val typed = followUpInput.text?.toString()?.trim().orEmpty()
             val handoffPrompt = typed.ifBlank { lastPrompt }
             setState(SheetState.MINIMIZED)
-            GeminiAppHandoff.sendToGeminiApp(context, currentBitmap, handoffPrompt)
+            GeminiAppHandoff.sendToGeminiApp(context, currentBitmap, handoffPrompt, computePopupLaunchBounds())
         }
         val geminiLiveBtn = makeActionBtn("Live", ObsidianGlass.TEXT_PRIMARY) {
             setState(SheetState.MINIMIZED)
@@ -1221,28 +1183,31 @@ class AiResultSheetView(
             val active = (mode.id == activeModeId)
             chip.setTextColor(if (active) ObsidianGlass.BG_DEEP else ObsidianGlass.TEXT_SECONDARY)
             chip.background = GradientDrawable().apply {
-                setColor(if (active) ObsidianGlass.TEXT_PRIMARY else ObsidianGlass.BG_ELEVATED)
+                setColor(if (active) mode.accentColor else ObsidianGlass.BG_ELEVATED)
                 cornerRadius = 8 * dp
-                setStroke((1 * dp).toInt(), if (active) ObsidianGlass.TEXT_PRIMARY else ObsidianGlass.BORDER_SUBTLE)
+                setStroke((1 * dp).toInt(), if (active) mode.accentColor else ObsidianGlass.BORDER_SUBTLE)
             }
         }
+    }
+
+    private fun computePopupLaunchBounds(): android.graphics.Rect {
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        val w = width.takeIf { it > 0 } ?: (420 * dp).toInt()
+        val h = height.takeIf { it > 0 } ?: (620 * dp).toInt()
+        return android.graphics.Rect(loc[0], loc[1], loc[0] + w, loc[1] + h)
     }
 
     private fun selectMode(mode: StudioMode) {
         activeModeId = mode.id
         conversationHistory.clear()
-        when (mode.id) {
-            "deep" -> if (brainTier == InkAiClient.BrainTier.FAST || brainTier == InkAiClient.BrainTier.BALANCED) {
-                brainTier = InkAiClient.BrainTier.DEEP
-                refreshBrainBtnStyle()
-            }
-            "research" -> if (brainTier != InkAiClient.BrainTier.RESEARCH) {
-                brainTier = InkAiClient.BrainTier.RESEARCH
-                refreshBrainBtnStyle()
-            }
+        val pipeline = com.dualplane.inkglass.ai.AiModePipeline.fromId(mode.id)
+        if (brainTier != pipeline.preferredTier) {
+            brainTier = pipeline.preferredTier
+            refreshBrainBtnStyle()
         }
         refreshModeChipStyles()
-        runPrompt(mode.prompt, mode.label, preserveRawLatex = false, isFollowUp = false)
+        runPrompt(mode.prompt, "${mode.label} · ${pipeline.pipelineTag}", preserveRawLatex = false, isFollowUp = false)
     }
 
     private fun submitFollowUp() {
@@ -1278,11 +1243,13 @@ class AiResultSheetView(
         pushStatusToBody(waitingMsg)
 
         val historySnap = if (isFollowUp) conversationHistory.toList() else emptyList()
+        val activePipeline = com.dualplane.inkglass.ai.AiModePipeline.fromId(activeModeId)
         activeHandle = InkAiClient.solveAsync(
             context = context,
             compositeBitmap = currentBitmap,
             userPrompt = prompt,
             tier = brainTier,
+            modePipeline = activePipeline,
             history = historySnap,
             onThinking = { thinkMsg ->
                 if (isDismissed) return@solveAsync

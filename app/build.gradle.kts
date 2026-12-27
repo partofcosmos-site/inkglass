@@ -21,8 +21,8 @@ android {
         applicationId = "com.dualplane.inkglass"
         minSdk = 31
         targetSdk = 36
-        versionCode = 58
-        versionName = "14.6.1"
+        versionCode = 59
+        versionName = "14.7.0"
     }
 
     buildFeatures {
@@ -39,6 +39,7 @@ android {
             buildConfigField("String", "PERSONAL_GATEWAY_URL", "\"\"")
             buildConfigField("String", "PERSONAL_GATEWAY_TOKEN_OBF", "\"\"")
             buildConfigField("String", "ALLOWED_MODELS", "\"\"")
+            buildConfigField("String", "PERSONAL_BEAM_RELAYS", "\"\"")
         }
         create("personal") {
             dimension = "edition"
@@ -48,6 +49,7 @@ android {
             buildConfigField("String", "PERSONAL_GATEWAY_URL", "\"${secretProp("PERSONAL_GATEWAY_URL")}\"")
             buildConfigField("String", "PERSONAL_GATEWAY_TOKEN_OBF", "\"${secretProp("PERSONAL_GATEWAY_TOKEN_OBF")}\"")
             buildConfigField("String", "ALLOWED_MODELS", "\"${secretProp("ALLOWED_MODELS")}\"")
+            buildConfigField("String", "PERSONAL_BEAM_RELAYS", "\"${secretProp("PERSONAL_BEAM_RELAYS")}\"")
         }
     }
 
