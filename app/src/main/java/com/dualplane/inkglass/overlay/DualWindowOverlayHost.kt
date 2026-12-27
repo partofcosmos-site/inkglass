@@ -3076,7 +3076,7 @@ class DualWindowOverlayHost(
 
     private fun pollBeamMetaAsync() {
         beamIo.execute {
-            val wasConnected = lastBeamConnected
+            val wasConnected = (lastBeamConnected == true)
             val probe = InkBeamClient.probeStatus(uiContext)
             val nowConnected = (probe.state == InkBeamClient.ConnState.CONNECTED)
             lastBeamConnected = nowConnected
