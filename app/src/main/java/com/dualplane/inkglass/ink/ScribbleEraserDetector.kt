@@ -10,7 +10,7 @@ import kotlin.math.min
  *
  * Designed for zero false positives on fast handwriting (m, w, M, W, N, Z, 8, cursive words)
  * across high-DPI phones and tablets (dp-normalized geometry):
- *   1. Requires >= 12 points and duration in [90ms, 1200ms].
+ *   1. Requires >= 9 points and duration in [90ms, 1200ms].
  *   2. Requires dp-scaled bounding diagonal >= 24dp and dense path ratio arcLen >= max(130dp, diag * 3.1).
  *   3. Requires >= 4 sharp hairpin reversals (dot < -0.68, > 133 deg) on legs >= 9dp.
  *   4. Requires spatial backtracking (at least 2 legs revisiting the same bounding span and low
@@ -19,7 +19,7 @@ import kotlin.math.min
 object ScribbleEraserDetector {
 
     fun isScratchOut(points: List<StrokePoint>, density: Float = 1f): Boolean {
-        if (points.size < 12) return false
+        if (points.size < 9) return false
         val dp = density.coerceAtLeast(1f)
         val durationMs = (points.last().timestampNs - points.first().timestampNs) / 1_000_000L
         if (durationMs < 90L || durationMs > 1200L) return false
