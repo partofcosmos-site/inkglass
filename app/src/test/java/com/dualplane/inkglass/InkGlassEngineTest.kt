@@ -398,9 +398,10 @@ class InkGlassEngineTest {
             manualTrigger = false,
             saliencyGrid = grid
         )
-        assertNotNull("Expected valid saliency-guided compact plan", plan)
-        assertTrue("Big note over busy slide should glide into open margin", plan!!.movedToWhitespace)
-        assertTrue("Expected non-zero Y glide out of busy center", kotlin.math.abs(plan.translateY) > 120f)
+        assertNotNull("Expected valid in-place compact plan", plan)
+        assertTrue("Big note should shrink down cleanly", plan!!.scale < 0.7f)
+        assertFalse("v14.1.0 Fit compacts in place without teleporting handwriting away", plan.movedToWhitespace)
+        assertTrue("Expected zero X/Y teleportation", kotlin.math.abs(plan.translateX) < 1f && kotlin.math.abs(plan.translateY) < 1f)
     }
 
     @Test
