@@ -129,7 +129,8 @@ class ScrollDrawPillView(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension((64f * dp * uiScale).roundToInt(), (28f * dp * uiScale).roundToInt())
+        val minW = if (mode == Mode.STANDBY) 74f else 64f
+        setMeasuredDimension((minW * dp * uiScale).roundToInt(), (28f * dp * uiScale).roundToInt())
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -444,6 +445,12 @@ class EdgePeekHandleView(context: Context) : View(context) {
                 dotPaint.color = modeCol
                 canvas.drawCircle(cx - s * 0.85f, cy2 + s * 0.55f, 1.9f * dp, dotPaint)
                 canvas.drawLine(cx - 4f * dp, cy2 + 9f * dp, cx + 4f * dp, cy2 + 9f * dp, iconStrokePaint)
+            }
+            ScrollDrawPillView.Mode.STANDBY -> {
+                val halfH = 6.2f * dp
+                val gap = 2.8f * dp
+                canvas.drawLine(cx - gap, cy2 - halfH, cx - gap, cy2 + halfH, iconStrokePaint)
+                canvas.drawLine(cx + gap, cy2 - halfH, cx + gap, cy2 + halfH, iconStrokePaint)
             }
         }
 
