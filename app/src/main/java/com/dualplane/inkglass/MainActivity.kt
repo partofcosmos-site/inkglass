@@ -279,9 +279,7 @@ class MainActivity : Activity() {
             ) { InkSettings.setNativeSpenCoexistenceEnabled(this, it) })
             trigCard.addView(makeDivider(dp))
 
-            var currentGesture = com.dualplane.inkglass.overlay.SpenGestureEngine.ModeSwitchGesture.fromId(
-                InkSettings.getSpenSwitchGesture(this)
-            )
+            var currentGesture = InkSettings.getSpenSwitchGesture(this)
             lateinit var gestureSubTv: TextView
             lateinit var gesturePillTv: TextView
             val gestureRow = LinearLayout(this).apply {
@@ -292,7 +290,7 @@ class MainActivity : Activity() {
                 isFocusable = true
                 setOnClickListener {
                     currentGesture = currentGesture.next()
-                    InkSettings.setSpenSwitchGesture(this@MainActivity, currentGesture.id)
+                    InkSettings.setSpenSwitchGesture(this@MainActivity, currentGesture)
                     gesturePillTv.text = currentGesture.label
                     gestureSubTv.text = currentGesture.summary
                     performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)

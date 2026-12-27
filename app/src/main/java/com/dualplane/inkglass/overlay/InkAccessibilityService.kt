@@ -295,7 +295,7 @@ class InkAccessibilityService : AccessibilityService() {
             if (host != null && overlayWindowVisible && stylusSplitCapableActive && stylusStandbyActive &&
                 event.repeatCount == 0 && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
             ) {
-                val profile = SpenGestureEngine.ModeSwitchGesture.fromId(InkSettings.getSpenSwitchGesture(this))
+                val profile = InkSettings.getSpenSwitchGesture(this)
                 val action = spenGestureEngine.onStylusKeyButton(
                     isDown = event.action == KeyEvent.ACTION_DOWN,
                     nowMs = SystemClock.uptimeMillis(),
@@ -660,7 +660,7 @@ class InkAccessibilityService : AccessibilityService() {
      */
     fun onToolbarStandbyHoverButton(pressed: Boolean) {
         if (host == null || !stylusStandbyActive || !stylusSplitCapableActive) return
-        val profile = SpenGestureEngine.ModeSwitchGesture.fromId(InkSettings.getSpenSwitchGesture(this))
+        val profile = InkSettings.getSpenSwitchGesture(this)
         val action = spenGestureEngine.onHoverButtonState(
             pressed = pressed,
             nowMs = SystemClock.uptimeMillis(),
@@ -680,7 +680,7 @@ class InkAccessibilityService : AccessibilityService() {
             event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_ERASER
         if (!isStylus) return
 
-        val profile = SpenGestureEngine.ModeSwitchGesture.fromId(InkSettings.getSpenSwitchGesture(this))
+        val profile = InkSettings.getSpenSwitchGesture(this)
         val nativeCoex = InkSettings.isNativeSpenCoexistenceEnabled(this)
         val nowMs = SystemClock.uptimeMillis()
         val barrelHeld = (event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
