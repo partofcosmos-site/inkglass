@@ -247,7 +247,7 @@ class InkCanvasView(context: Context) : View(context) {
     var onClipboardChanged: ((count: Int) -> Unit)? = null
     var onSelectionFeedback: ((title: String, subtitle: String) -> Unit)? = null
     var onTwoFingerScrollRequested: ((x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) -> Unit)? = null
-    var scribbleToEraseEnabled: Boolean = true
+    var scribbleToEraseEnabled: Boolean = false
     var spenButtonEraserEnabled: Boolean = true
     private var lastStylusInkUpTimeMs: Long = 0L
     var multiFingerGesturesEnabled: Boolean = true
@@ -1304,42 +1304,8 @@ class InkCanvasView(context: Context) : View(context) {
                         else -> Unit
                     }
 
-                    // Context-Aware Scribble-to-Erase (v14.3.0): true 2D segment-intersection across existing strokes
-                    var consumedByScribble = false
-                    val densityLocal = resources.displayMetrics.density
-                    if (scribbleToEraseEnabled && finalSnapped == null &&
-                        (activeBrushEffective == BrushType.PEN || activeBrushEffective == BrushType.FOUNTAIN) &&
-                        strokes.isNotEmpty()
-                    ) {
-                        val hitMargin = (baseStrokeWidth * 1.15f).coerceAtLeast(6f * densityLocal)
-                        val nowUptimeMs = SystemClock.uptimeMillis()
-                        val scratchResult = ScribbleEraserDetector.evaluateScratchOut(
-                            scribblePoints = finalPts,
-                            existingStrokes = strokes,
-                            density = densityLocal,
-                            nowUptimeMs = nowUptimeMs,
-                            hitMarginPx = hitMargin
-                        )
-                        if (scratchResult != null && scratchResult.erasedStrokes.isNotEmpty()) {
-                            val hitStrokes = scratchResult.erasedStrokes
-                            val hitIds = hitStrokes.map { it.id }.toSet()
-                            strokes.removeAll { it.id in hitIds }
-                            pushUndoInternal(UndoCommand.RemoveStrokes(hitStrokes), clearRedo = true)
-                            scribbleEraseFlashRect.set(scratchResult.left, scratchResult.top, scratchResult.right, scratchResult.bottom)
-                            scribbleEraseFlashRect.inset(-10f * densityLocal, -10f * densityLocal)
-                            scribbleEraseFlashUntilMs = nowUptimeMs + 260L
-                            ensureAnimRunning()
-                            invalidateDryCache()
-                            notifyHistory()
-                            performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            onSelectionFeedback?.invoke(
-                                "Scratched out ${hitStrokes.size} stroke${if (hitStrokes.size == 1) "" else "s"}",
-                                "Smart Scribble-to-Erase • Tap Undo to restore"
-                            )
-                            consumedByScribble = true
-                        }
-                    }
-                    val skipTinySpecial = consumedByScribble || ((activeBrushEffective == BrushType.SPOTLIGHT || activeBrushEffective == BrushType.REDACT) && finalSnapped == null)
+                    // Scribble-to-Erase permanently disabled (v14.4.0): S Pen barrel button / Volume Down / Eraser tool handle erasing cleanly.
+                    val skipTinySpecial = ((activeBrushEffective == BrushType.SPOTLIGHT || activeBrushEffective == BrushType.REDACT) && finalSnapped == null)
                     if (!skipTinySpecial) {
                         val width = effectiveWidthFor(activeBrushEffective)
                         val opacity = effectiveOpacityFor(activeBrushEffective)

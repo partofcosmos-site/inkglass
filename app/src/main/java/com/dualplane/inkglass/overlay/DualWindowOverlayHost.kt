@@ -524,7 +524,7 @@ class DualWindowOverlayHost(
         canvasView.onSelectionFeedback = { title, subtitle ->
             showStatusBanner(title, subtitle)
         }
-        canvasView.scribbleToEraseEnabled = InkSettings.isScribbleToEraseEnabled(context, stylusSplitCapable)
+        canvasView.scribbleToEraseEnabled = false
         canvasView.spenButtonEraserEnabled = InkSettings.isSpenButtonEraserEnabled(context)
         canvasView.screenSaliencyProvider = {
             InkAccessibilityService.instance?.getCachedSaliencyGrid()
@@ -1950,37 +1950,13 @@ class DualWindowOverlayHost(
         }
         popoverContainer.addView(barSizeRow)
 
-        // Writing & Eraser Safety Strip (v14.2.0): 1-tap control over Scratch-Erase & S Pen barrel button
-        val safetyRow = LinearLayout(uiContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
-        }
-        lateinit var scribbleSafetyPill: TextView
-        fun syncSafetyPills() {
-            val scOn = canvasView.scribbleToEraseEnabled
-            scribbleSafetyPill.text = if (scOn) "Scratch-Erase: Smart" else "Scratch-Erase: OFF"
-            scribbleSafetyPill.setTextColor(if (scOn) 0xFFFDE68A.toInt() else ObsidianGlass.TEXT_SECONDARY)
-            (scribbleSafetyPill.background as? GradientDrawable)?.apply {
-                setColor(if (scOn) 0x29F59E0B.toInt() else ObsidianGlass.BG_SURFACE)
-                setStroke((0.8f * dp).toInt().coerceAtLeast(1), if (scOn) 0x88F59E0B.toInt() else ObsidianGlass.BORDER_SUBTLE)
-            }
-        }
-        scribbleSafetyPill = makeMiniPillBtn("Scratch-Erase: OFF", ObsidianGlass.TEXT_SECONDARY, ObsidianGlass.BG_SURFACE, ObsidianGlass.BORDER_SUBTLE, compact = true) {
-            val next = !canvasView.scribbleToEraseEnabled
-            canvasView.scribbleToEraseEnabled = next
-            InkSettings.setScribbleToEraseEnabled(context, next)
-            syncSafetyPills()
-            showStatusBanner(
-                if (next) "Smart Scratch-Erase ON" else "Scratch-Erase OFF",
-                if (next) "Zig-zag 2+ passes over existing ink to erase" else "Normal writing will never auto-erase",
-                durationMs = 1600L
-            )
-        }
-        syncSafetyPills()
-        safetyRow.addView(scribbleSafetyPill)
-
+        // Writing & Eraser Safety Strip (v14.4.0): 1-tap control over S Pen barrel-button eraser (Scribble-to-Erase removed)
         if (stylusSplitCapable) {
+            val safetyRow = LinearLayout(uiContext).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+            }
             lateinit var spenBtnSafetyPill: TextView
             fun syncSpenBtnPill() {
                 val btnOn = canvasView.spenButtonEraserEnabled
@@ -2004,8 +1980,8 @@ class DualWindowOverlayHost(
             }
             syncSpenBtnPill()
             safetyRow.addView(spenBtnSafetyPill)
+            popoverContainer.addView(safetyRow)
         }
-        popoverContainer.addView(safetyRow)
 
         // Edge Tools Row (Fountain, Laser, Spotlight, Redact, Step Callout, Fade 2.6s, App-Pin, Cutout)
         val edgeRow = LinearLayout(uiContext).apply {

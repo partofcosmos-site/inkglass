@@ -196,17 +196,10 @@ object InkSettings {
     }
 
 
-    fun isScribbleToEraseEnabled(context: Context, hasHardwareStylus: Boolean): Boolean {
-        val p = prefs(context)
-        if (!p.contains(KEY_SCRIBBLE_ERASE)) {
-            // Default ON on hardware stylus tablets (smart intersection engine), OFF on phones
-            return hasHardwareStylus
-        }
-        return p.getBoolean(KEY_SCRIBBLE_ERASE, hasHardwareStylus)
-    }
+    fun isScribbleToEraseEnabled(context: Context, hasHardwareStylus: Boolean): Boolean = false
 
     fun setScribbleToEraseEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_SCRIBBLE_ERASE, enabled).apply()
+        prefs(context).edit().putBoolean(KEY_SCRIBBLE_ERASE, false).apply()
     }
 
     fun isSpenButtonEraserEnabled(context: Context): Boolean =

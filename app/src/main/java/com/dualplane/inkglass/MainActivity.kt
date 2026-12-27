@@ -271,13 +271,6 @@ class MainActivity : Activity() {
                 dp = dp
             ) { InkSettings.setSpenButtonEraserEnabled(this, it) })
         }
-        trigCard.addView(makeDivider(dp))
-        trigCard.addView(makeSwitchRow(
-            title = "Scribble-to-Erase (Smart)",
-            subtitle = "On for tablets, off for phones · Zig-zag 2+ passes over existing ink; never erases empty-space writing",
-            checked = InkSettings.isScribbleToEraseEnabled(this, deviceHasStylus),
-            dp = dp
-        ) { InkSettings.setScribbleToEraseEnabled(this, it) })
         root.addView(trigCard)
 
         // === CAPACITIVE PEN CALIBRATION (PASSIVE STYLUS PARALLAX + PALM GUARD) ===
@@ -497,7 +490,7 @@ class MainActivity : Activity() {
             })
             gestureCard.addView(r)
         }
-        addGestureRow("Scribble", 0xFFFB7185.toInt(), 0x22F43F5E, "Zig-zag 2+ passes over existing ink to erase (tablet)")
+        addGestureRow("S Pen Btn", 0xFFBAE6FD.toInt(), 0x2438BDF8, "Hold S Pen barrel button while touching to erase cleanly")
         addGestureRow("— Min", 0xFFBAE6FD.toInt(), 0x2438BDF8, "Tap = Edge Sidebar · Long-press = Floating Orb")
         addGestureRow("2F / 3F Tap", 0xFF34D399.toInt(), 0x1E34D399, "2-finger tap Undo · 3-finger tap Redo")
         addGestureRow("Hold 0.4s", 0xFFFDE68A.toInt(), 0x22F59E0B, "Auto-snap straight lines, arrows, rectangles & circles")
