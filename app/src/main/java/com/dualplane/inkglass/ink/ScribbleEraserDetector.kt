@@ -57,7 +57,7 @@ object ScribbleEraserDetector {
         val dp = density.coerceAtLeast(1f)
 
         val durationMs = (scribblePoints.last().timestampNs - scribblePoints.first().timestampNs) / 1_000_000L
-        if (durationMs < 60L || durationMs > 1800L) return null
+        if (durationMs < 40L || durationMs > 1800L) return null
 
         var sMinX = Float.MAX_VALUE
         var sMinY = Float.MAX_VALUE
