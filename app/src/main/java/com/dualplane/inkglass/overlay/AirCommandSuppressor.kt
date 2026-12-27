@@ -193,12 +193,26 @@ object AirCommandSuppressor {
                 }
             }
             reader.start()
-            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-            if (!finished) proc.destroyForcibly()
+            // Use 0-arg proc.waitFor() via a join-bounded thread instead of proc.waitFor(timeout, unit),
+            // because ShizukuRemoteProcess.waitFor(timeout, unit) calls waitForTimeout() which can
+            // fail or return false on Shizuku+ forks even when the command exits 0.
+            var exitCode = -2
+            val waiter = Thread {
+                exitCode = runCatching { proc.waitFor() }.getOrDefault(-4)
+            }
+            waiter.isDaemon = true
+            waiter.start()
+            waiter.join(timeoutMs)
+            if (waiter.isAlive) {
+                runCatching { proc.destroyForcibly() }
+            }
             reader.join(350)
-            val code = if (finished) proc.exitValue() else -2
-            code to out.toString().trim()
+            if (exitCode != 0) {
+                Log.w(TAG, "shizuku_exec_nonzero rc=$exitCode cmd=$cmd out=${out.toString().trim()}")
+            }
+            exitCode to out.toString().trim()
         } catch (t: Throwable) {
+            Log.w(TAG, "shizuku_exec_err cmd=$cmd err=${t.javaClass.simpleName}:${t.message}")
             -3 to (t.message ?: t.javaClass.simpleName)
         }
     }
