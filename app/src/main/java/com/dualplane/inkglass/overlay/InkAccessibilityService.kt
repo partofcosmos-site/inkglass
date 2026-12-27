@@ -51,7 +51,7 @@ class InkAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var host: DualWindowOverlayHost? = null
-    private var stylusCapturedByToolbar = false
+    private var stylusCapturedOverlay: View? = null
     private var stylusYieldedToPeerOverlay = false
     private var stylusStandbyActive = false
     private var overlayWindowVisible = true
@@ -522,7 +522,7 @@ class InkAccessibilityService : AccessibilityService() {
         stylusStandbyActive = false
         overlayWindowVisible = true
         updateStylusInterception(enableStylusSplit = false)
-        stylusCapturedByToolbar = false
+        stylusCapturedOverlay = null
         stylusYieldedToPeerOverlay = false
         host?.detach()
         host = null
@@ -570,11 +570,12 @@ class InkAccessibilityService : AccessibilityService() {
             MotionEvent.ACTION_DOWN -> {
                 stylusYieldedToPeerOverlay = OverlayCoexistenceProtocol.isPointInsidePeerOverlay(this, event.rawX, event.rawY)
                 if (stylusYieldedToPeerOverlay) {
-                    stylusCapturedByToolbar = false
+                    stylusCapturedOverlay = null
                     return
                 }
-                stylusCapturedByToolbar = h.isPointInsideToolbar(event.rawX, event.rawY)
-                if (stylusCapturedByToolbar) h.dispatchStylusToToolbar(event)
+                val hitOverlay = h.findInteractiveOverlayAt(event.rawX, event.rawY)
+                stylusCapturedOverlay = hitOverlay
+                if (hitOverlay != null) h.dispatchStylusToOverlay(hitOverlay, event)
                 else h.canvasView.handleInkMotionEvent(event, localCoords = false)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -582,21 +583,21 @@ class InkAccessibilityService : AccessibilityService() {
                     stylusYieldedToPeerOverlay = false
                     return
                 }
-                if (stylusCapturedByToolbar) {
-                    h.dispatchStylusToToolbar(event)
-                    stylusCapturedByToolbar = false
+                val captured = stylusCapturedOverlay
+                if (captured != null) {
+                    h.dispatchStylusToOverlay(captured, event)
+                    stylusCapturedOverlay = null
                 } else {
                     h.canvasView.handleInkMotionEvent(event, localCoords = false)
                 }
             }
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT -> {
-                if (h.isPointInsideToolbar(event.rawX, event.rawY)) {
-                    h.dispatchStylusHoverToToolbar(event)
-                }
+                h.dispatchStylusHoverToOverlay(event)
             }
             else -> {
                 if (stylusYieldedToPeerOverlay) return
-                if (stylusCapturedByToolbar) h.dispatchStylusToToolbar(event)
+                val captured = stylusCapturedOverlay
+                if (captured != null) h.dispatchStylusToOverlay(captured, event)
                 else h.canvasView.handleInkMotionEvent(event, localCoords = false)
             }
         }

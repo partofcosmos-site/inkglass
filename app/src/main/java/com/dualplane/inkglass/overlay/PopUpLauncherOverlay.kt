@@ -93,6 +93,9 @@ object PopUpLauncherOverlay {
 
     fun isShowing(): Boolean = activeRoot != null
 
+    /** Returns the attached scrim/card root so AccessibilityService S Pen routing can dispatch to it. */
+    fun getActiveRootView(): View? = activeRoot
+
     fun dismiss() {
         mainHandler.post {
             val root = activeRoot ?: return@post

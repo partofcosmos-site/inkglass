@@ -1026,27 +1026,70 @@ class DualWindowOverlayHost(
         }
     }
 
+    /**
+     * v14.5.2: Top-down Z-ordered list of ALL interactive InkGlass floating windows
+     * (secondary popups, sheets, eyedropper, zoom box, capture HUD, and primary toolbar).
+     * Because Android 14-17 AccessibilityService.setMotionEventSources(SOURCE_STYLUS) intercepts
+     * S Pen events system-wide before WindowManager delivers them, every interactive overlay
+     * MUST be hit-tested and dispatched here so S Pen clicks & drags work on ALL popups.
+     */
+    private fun interactiveOverlayWindowsTopDown(): List<View> = buildList(8) {
+        eyedropperOverlay?.overlayView?.let { add(it) }
+        PopUpLauncherOverlay.getActiveRootView()?.let { add(it) }
+        aiSheetView?.let { add(it) }
+        beamSheetView?.let { add(it) }
+        zoomBoxView?.let { add(it) }
+        zoomTargetBoxView?.let { add(it) }
+        captureHudView?.let { add(it) }
+        if (isAttached) add(toolbarView)
+    }
+
+    fun findInteractiveOverlayAt(rawX: Float, rawY: Float): View? {
+        val x = rawX.toInt()
+        val y = rawY.toInt()
+        for (v in interactiveOverlayWindowsTopDown()) {
+            if (!v.isAttachedToWindow || v.visibility != View.VISIBLE) continue
+            if (v.width <= 0 || v.height <= 0) continue
+            v.getLocationOnScreen(screenLoc)
+            val left = screenLoc[0]
+            val top = screenLoc[1]
+            if (x >= left && x < left + v.width && y >= top && y < top + v.height) {
+                return v
+            }
+        }
+        return null
+    }
+
+    fun dispatchStylusToOverlay(target: View, rawEvent: MotionEvent) {
+        if (!target.isAttachedToWindow) return
+        target.getLocationOnScreen(screenLoc)
+        val copy = MotionEvent.obtain(rawEvent)
+        copy.offsetLocation(-screenLoc[0].toFloat(), -screenLoc[1].toFloat())
+        target.dispatchTouchEvent(copy)
+        copy.recycle()
+    }
+
+    fun dispatchStylusHoverToOverlay(rawEvent: MotionEvent): Boolean {
+        val target = findInteractiveOverlayAt(rawEvent.rawX, rawEvent.rawY) ?: return false
+        target.getLocationOnScreen(screenLoc)
+        val copy = MotionEvent.obtain(rawEvent)
+        copy.offsetLocation(-screenLoc[0].toFloat(), -screenLoc[1].toFloat())
+        target.dispatchGenericMotionEvent(copy)
+        copy.recycle()
+        return true
+    }
+
     fun isPointInsideToolbar(rawX: Float, rawY: Float): Boolean {
-        if (!isAttached || toolbarView.visibility != View.VISIBLE) return false
-        toolbarView.getLocationOnScreen(screenLoc)
-        val r = Rect(screenLoc[0], screenLoc[1], screenLoc[0] + toolbarView.width, screenLoc[1] + toolbarView.height)
-        return r.contains(rawX.toInt(), rawY.toInt())
+        return findInteractiveOverlayAt(rawX, rawY) != null
     }
 
     fun dispatchStylusToToolbar(rawEvent: MotionEvent) {
-        toolbarView.getLocationOnScreen(screenLoc)
-        val copy = MotionEvent.obtain(rawEvent)
-        copy.offsetLocation(-screenLoc[0].toFloat(), -screenLoc[1].toFloat())
-        toolbarView.dispatchTouchEvent(copy)
-        copy.recycle()
+        val target = findInteractiveOverlayAt(rawEvent.rawX, rawEvent.rawY) ?: toolbarView
+        dispatchStylusToOverlay(target, rawEvent)
     }
 
     fun dispatchStylusHoverToToolbar(rawEvent: MotionEvent) {
-        toolbarView.getLocationOnScreen(screenLoc)
-        val copy = MotionEvent.obtain(rawEvent)
-        copy.offsetLocation(-screenLoc[0].toFloat(), -screenLoc[1].toFloat())
-        toolbarView.dispatchGenericMotionEvent(copy)
-        copy.recycle()
+        dispatchStylusHoverToOverlay(rawEvent)
     }
 
     private fun syncToolStates() {

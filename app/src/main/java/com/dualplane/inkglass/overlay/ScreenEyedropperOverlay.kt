@@ -42,6 +42,9 @@ class ScreenEyedropperOverlay(
     private var attached = false
     private val view = EyedropperLoupeView(context, screenBitmap, initialX, initialY)
 
+    /** Returns the attached loupe view so AccessibilityService S Pen routing can dispatch directly to it. */
+    val overlayView: View? get() = if (attached) view else null
+
     fun show() {
         if (attached) return
         val params = WindowManager.LayoutParams(

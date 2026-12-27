@@ -45,19 +45,20 @@ object InkAiClient {
     ) {
         FAST(
             label = "Fast",
-            subtitle = "Instant answers (~1.5s)",
+            subtitle = "Instant vision answers (~1s)",
             accentColor = 0xFFA1A1AA.toInt(),
             thinkingBudget = 0,
             maxOutputTokens = 4096,
             gatewayModels = listOf(
+                "openrouter/google/gemini-3.8-flash",
                 "openrouter/google/gemini-4-hydrogen",
                 "openrouter/google/gemini-4-neon"
             ),
             fallbackModels = listOf(
-                "gemini-2.5-flash-lite",
-                "gemini-2.5-flash",
                 "gemini-3.5-flash-lite",
-                "gemini-3-flash-preview"
+                "gemini-3.1-flash-lite",
+                "gemini-flash-lite-latest",
+                "gemini-3.8-flash"
             )
         ),
         BALANCED(
@@ -68,12 +69,14 @@ object InkAiClient {
             maxOutputTokens = 6144,
             gatewayModels = listOf(
                 "openrouter/google/gemini-4-neon",
+                "openrouter/google/gemini-3.8-flash",
                 "openrouter/google/gemini-4-hydrogen"
             ),
             fallbackModels = listOf(
-                "gemini-2.5-flash",
-                "gemini-3-flash-preview",
-                "gemini-2.5-flash-lite"
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-flash-lite-latest"
             )
         ),
         DEEP(
@@ -83,28 +86,34 @@ object InkAiClient {
             thinkingBudget = 8192,
             maxOutputTokens = 8192,
             gatewayModels = listOf(
+                "openrouter/google/gemini-4-neon",
                 "openrouter/google/gemini-4-carbon",
-                "openrouter/google/gemini-4-neon"
+                "openrouter/google/gemini-3.8-flash"
             ),
             fallbackModels = listOf(
-                "gemini-2.5-pro",
-                "gemini-2.5-flash",
-                "gemini-3-flash-preview"
+                "gemini-3.8-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-flash-lite-latest"
             )
         ),
         RESEARCH(
             label = "Deep Research",
             subtitle = "Live Google Search grounding & citations",
             accentColor = 0xFF22C55E.toInt(),
-            thinkingBudget = 6144,
+            thinkingBudget = 4096,
             maxOutputTokens = 8192,
-            gatewayModels = emptyList(),
-            fallbackModels = listOf(
-                "gemini-2.5-flash",
-                "gemini-3-flash-preview",
-                "gemini-2.5-flash-lite"
+            gatewayModels = listOf(
+                "openrouter/google/gemini-4-neon",
+                "openrouter/google/gemini-3.8-flash"
             ),
-            directOnly = true,
+            fallbackModels = listOf(
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-flash-lite-latest"
+            ),
+            directOnly = false,
             useGoogleSearch = true
         );
 
