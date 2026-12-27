@@ -58,7 +58,8 @@ class DualWindowOverlayHost(
     private val onWindowVisibilityChangedCallback: ((Boolean) -> Unit)? = null,
     private val onAiCaptureRequest: ((onCaptured: (Bitmap) -> Unit) -> Unit)? = null,
     private val onTwoFingerScrollRequest: ((x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) -> Unit)? = null,
-    private val targetDisplayId: Int = -1
+    private val targetDisplayId: Int = -1,
+    private val onRawScreenCaptureRequest: ((onCaptured: (Bitmap?) -> Unit) -> Unit)? = null
 ) {
     private val uiContext: Context = runCatching {
         val baseCtx = if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
@@ -207,6 +208,10 @@ class DualWindowOverlayHost(
     private lateinit var lassoChip: IconChipView
     private lateinit var pasteChip: IconChipView
     private lateinit var colorChip: IconChipView
+    private lateinit var eyedropperChip: IconChipView
+    private lateinit var proColorStudio: ProColorStudioView
+    private var eyedropperOverlay: ScreenEyedropperOverlay? = null
+    private var lastEyedropperBgColor: Int? = null
     private lateinit var undoChip: IconChipView
     private lateinit var redoChip: IconChipView
     private lateinit var eyeChip: IconChipView
@@ -526,6 +531,7 @@ class DualWindowOverlayHost(
         }
         canvasView.scribbleToEraseEnabled = false
         canvasView.spenButtonEraserEnabled = InkSettings.isSpenButtonEraserEnabled(context)
+        canvasView.dynamicInkVariationEnabled = InkSettings.isDynamicInkVariationEnabled(context)
         canvasView.screenSaliencyProvider = {
             InkAccessibilityService.instance?.getCachedSaliencyGrid()
         }
@@ -586,10 +592,86 @@ class DualWindowOverlayHost(
         hideCaptureHud()
         hideZoomBox()
         hideAiSheet()
+        eyedropperOverlay?.dismiss()
+        eyedropperOverlay = null
         runCatching { beamIo.shutdownNow() }
         runCatching { wm.removeViewImmediate(toolbarView) }
         runCatching { wm.removeViewImmediate(canvasContainer) }
         isAttached = false
+    }
+
+    private fun applyPickedColor(color: Int, recordRecent: Boolean, returnToDraw: Boolean) {
+        val opaque = com.dualplane.inkglass.ink.ColorVariationEngine.opaque(color)
+        canvasView.activeColor = opaque
+        if (recordRecent) {
+            InkSettings.pushRecentColor(context, opaque)
+        }
+        if (canvasView.activeBrush == BrushType.ERASER || canvasView.activeBrush == BrushType.LASSO) {
+            canvasView.activeBrush = BrushType.PEN
+        }
+        if (returnToDraw) {
+            if (canvasView.inkHidden) setInkHidden(false)
+            if (isPassthrough && !stylusSplitCapable) setCanvasTouchable(true)
+        }
+        syncToolStates()
+    }
+
+    fun launchLiveScreenEyedropper() {
+        if (!isAttached) return
+        eyedropperOverlay?.dismiss()
+        eyedropperOverlay = null
+        if (popoverOpen) setPopoverVisible(false)
+        if (pageManagerOpen) setPageManagerVisible(false)
+        hideCaptureHud()
+
+        val dm = uiContext.resources.displayMetrics
+        val startX = dm.widthPixels * 0.5f
+        val startY = dm.heightPixels * 0.45f
+
+        val openLoupe: (Bitmap?) -> Unit = { bmp ->
+            if (!isAttached) {
+                bmp?.recycle()
+            } else if (bmp == null) {
+                showStatusBanner("Screen sample unavailable", "Protected screen or capture cancelled", durationMs = 1800L)
+            } else {
+                val overlay = ScreenEyedropperOverlay(
+                    context = uiContext,
+                    wm = wm,
+                    windowType = windowType,
+                    screenBitmap = bmp,
+                    initialX = startX,
+                    initialY = startY,
+                    onColorPicked = { picked, surroundingBg ->
+                        eyedropperOverlay = null
+                        lastEyedropperBgColor = surroundingBg
+                        applyPickedColor(picked, recordRecent = true, returnToDraw = true)
+                        val hex = com.dualplane.inkglass.ink.ColorVariationEngine.toHex(picked)
+                        showStatusBanner("Picked $hex", "Ready to draw • Auto-variations updated", durationMs = 1500L)
+                    },
+                    onCancelled = {
+                        eyedropperOverlay = null
+                    }
+                )
+                eyedropperOverlay = overlay
+                overlay.show()
+            }
+        }
+
+        val rawCapture = onRawScreenCaptureRequest
+        if (rawCapture != null) {
+            rawCapture(openLoupe)
+        } else {
+            // 100% standalone Android 12-17 MediaProjection fallback (no AccessibilityService required)
+            toolbarView.visibility = View.INVISIBLE
+            canvasContainer.visibility = View.INVISIBLE
+            EyedropperProjectionActivity.requestSingleFrame(uiContext) { bmp ->
+                if (isAttached) {
+                    canvasContainer.visibility = View.VISIBLE
+                    toolbarView.visibility = View.VISIBLE
+                }
+                openLoupe(bmp)
+            }
+        }
     }
 
     fun setPopoverVisible(open: Boolean) {
@@ -988,6 +1070,13 @@ class DualWindowOverlayHost(
         appPinChip.isToolActive = appPinEnabled
         colorChip.tintColor = canvasView.activeColor
         colorChip.invalidate()
+        if (::eyedropperChip.isInitialized) {
+            eyedropperChip.accentColor = canvasView.activeColor
+            eyedropperChip.invalidate()
+        }
+        if (::proColorStudio.isInitialized) {
+            proColorStudio.syncState(canvasView.activeColor, lastEyedropperBgColor)
+        }
         miniOrbView.accentColor = if (isPassthrough) modePill.mode.color else canvasView.activeColor
         miniOrbView.invalidate()
         if (::edgePeekView.isInitialized) {
@@ -1683,6 +1772,12 @@ class DualWindowOverlayHost(
         }, chipSizeDp)
         row1Content.addView(colorChip)
 
+        eyedropperChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.EYEDROPPER, restTint, canvasView.activeColor, chipDp = chipSizeDp).apply {
+            contentDescription = "Pick any color on screen"
+            setOnClickListener { launchLiveScreenEyedropper() }
+        }, chipSizeDp)
+        row1Content.addView(eyedropperChip)
+
         // Promoted EYE (Hide/Show Writing) directly onto Row 1
         eyeChip = regRow1Chip(IconChipView(uiContext, IconChipView.IconType.EYE_VISIBLE, restTint, 0xFFFACC15.toInt(), chipDp = chipSizeDp).apply {
             setOnClickListener { setInkHidden(!canvasView.inkHidden) }
@@ -1905,17 +2000,30 @@ class DualWindowOverlayHost(
                     marginEnd = (4 * dp).toInt()
                 }
                 setOnClickListener {
-                    canvasView.activeColor = col
-                    if (canvasView.activeBrush == BrushType.ERASER) {
-                        canvasView.activeBrush = BrushType.PEN
-                    }
-                    syncToolStates()
+                    applyPickedColor(col, recordRecent = true, returnToDraw = false)
                 }
             }
             swatchViews.add(sw)
             swatchRow.addView(sw)
         }
         popoverContainer.addView(swatchRow)
+
+        // Pro Color Studio (v14.5.0): Live Screen Eyedropper + Variations + HSL/HEX + Pinned/Recent + Dynamic Ink
+        proColorStudio = ProColorStudioView(
+            uiContext = uiContext,
+            appContext = context.applicationContext,
+            onPickScreenRequested = { launchLiveScreenEyedropper() },
+            onColorSelected = { col, recordRecent ->
+                applyPickedColor(col, recordRecent = recordRecent, returnToDraw = false)
+            },
+            onDynamicInkToggled = { enabled ->
+                canvasView.dynamicInkVariationEnabled = enabled
+            },
+            onToastBanner = { title, subtitle ->
+                showStatusBanner(title, subtitle, durationMs = 1500L)
+            }
+        )
+        popoverContainer.addView(proColorStudio)
 
         // Continuous Sliders
         widthValueLabel = makeSliderValueLabel()

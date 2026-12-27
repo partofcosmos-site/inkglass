@@ -480,6 +480,7 @@ class InkAccessibilityService : AccessibilityService() {
             stylusSplitCapable = stylusSplitCapable,
             onCompositeScreenshotRequest = { captureCompositeScreenshot() },
             onAiCaptureRequest = { onCaptured -> captureCompositeBitmapForAi(onCaptured) },
+            onRawScreenCaptureRequest = { onCaptured -> captureRawScreenForEyedropper(onCaptured) },
             onPassthroughModeChanged = { passthrough, inGlassPad ->
                 updateStylusInterception(
                     enableStylusSplit = passthrough && !inGlassPad && !stylusStandbyActive && overlayWindowVisible && stylusSplitCapable
@@ -599,6 +600,34 @@ class InkAccessibilityService : AccessibilityService() {
                 else h.canvasView.handleInkMotionEvent(event, localCoords = false)
             }
         }
+    }
+
+    private fun captureRawScreenForEyedropper(onCaptured: (Bitmap?) -> Unit) {
+        val h = host ?: run { onCaptured(null); return }
+        h.hideCaptureHud()
+        h.toolbarView.visibility = View.INVISIBLE
+        h.canvasContainer.visibility = View.INVISIBLE
+        h.toolbarView.postDelayed({
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val softCopy = runCatching {
+                        screenshot.hardwareBuffer.use { hb ->
+                            val hwBmp = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                            hwBmp?.copy(Bitmap.Config.ARGB_8888, false).also { hwBmp?.recycle() }
+                        }
+                    }.getOrNull()
+                    h.canvasContainer.visibility = View.VISIBLE
+                    h.toolbarView.visibility = View.VISIBLE
+                    onCaptured(softCopy)
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    h.canvasContainer.visibility = View.VISIBLE
+                    h.toolbarView.visibility = View.VISIBLE
+                    onCaptured(null)
+                }
+            })
+        }, 55L)
     }
 
     private fun captureCompositeBitmapForAi(onCaptured: (Bitmap) -> Unit) {

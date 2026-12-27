@@ -41,6 +41,7 @@ class IconChipView(
         LASER,
         ERASER,
         COLOR_DOT,
+        EYEDROPPER,
         UNDO,
         REDO,
         EYE_VISIBLE,
@@ -402,6 +403,20 @@ class IconChipView(
                 canvas.drawLine(cx - u * 0.12f, cy + u * 0.68f, cx + u * 0.68f, cy - u * 0.12f, strokePaint)
                 canvas.drawLine(cx + u * 0.35f, cy + u * 0.68f, cx + u * 0.68f, cy + u * 0.35f, strokePaint)
                 strokePaint.strokeWidth = oldW
+            }
+            IconType.EYEDROPPER -> {
+                // Crisp angled pipette dropper icon
+                path.reset()
+                path.moveTo(cx - u * 0.78f, cy + u * 0.78f)
+                path.lineTo(cx - u * 0.56f, cy + u * 0.24f)
+                path.lineTo(cx + u * 0.16f, cy - u * 0.48f)
+                path.lineTo(cx + u * 0.48f, cy - u * 0.16f)
+                path.lineTo(cx - u * 0.24f, cy + u * 0.56f)
+                path.close()
+                canvas.drawPath(path, strokePaint)
+                // Collar + bulb
+                canvas.drawLine(cx + u * 0.04f, cy - u * 0.62f, cx + u * 0.62f, cy - u * 0.04f, strokePaint)
+                canvas.drawCircle(cx + u * 0.54f, cy - u * 0.54f, u * 0.28f, fillPaint)
             }
             IconType.CLOSE_X -> {
                 val d = u * 0.56f

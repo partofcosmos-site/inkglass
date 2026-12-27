@@ -31,6 +31,9 @@ object InkSettings {
     private const val KEY_DOCK_SCALE = "dock_scale"
     private const val KEY_SCRIBBLE_ERASE = "scribble_to_erase_v143"
     private const val KEY_SPEN_BTN_ERASER = "spen_button_eraser_enabled"
+    private const val KEY_RECENT_COLORS = "pro_recent_colors_v145"
+    private const val KEY_PINNED_COLORS = "pro_pinned_colors_v145"
+    private const val KEY_DYNAMIC_INK_VARIATION = "pro_dynamic_ink_variation_v145"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -207,6 +210,61 @@ object InkSettings {
 
     fun setSpenButtonEraserEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_SPEN_BTN_ERASER, enabled).apply()
+    }
+
+    private fun parseColorList(raw: String?): MutableList<Int> {
+        if (raw.isNullOrBlank()) return ArrayList()
+        val out = ArrayList<Int>()
+        for (tok in raw.split(',')) {
+            val c = com.dualplane.inkglass.ink.ColorVariationEngine.parseHex(tok)
+            if (c != null && c !in out) out.add(c)
+        }
+        return out
+    }
+
+    private fun serializeColorList(colors: List<Int>): String =
+        colors.joinToString(",") { com.dualplane.inkglass.ink.ColorVariationEngine.toHex(it) }
+
+    fun getRecentColors(context: Context): List<Int> =
+        parseColorList(prefs(context).getString(KEY_RECENT_COLORS, null))
+
+    fun pushRecentColor(context: Context, color: Int, maxItems: Int = 10) {
+        val opaque = com.dualplane.inkglass.ink.ColorVariationEngine.opaque(color)
+        val list = parseColorList(prefs(context).getString(KEY_RECENT_COLORS, null))
+        list.remove(opaque)
+        list.add(0, opaque)
+        while (list.size > maxItems) list.removeAt(list.lastIndex)
+        prefs(context).edit().putString(KEY_RECENT_COLORS, serializeColorList(list)).apply()
+    }
+
+    fun getPinnedColors(context: Context): List<Int> =
+        parseColorList(prefs(context).getString(KEY_PINNED_COLORS, null))
+
+    fun isPinnedColor(context: Context, color: Int): Boolean {
+        val opaque = com.dualplane.inkglass.ink.ColorVariationEngine.opaque(color)
+        return opaque in getPinnedColors(context)
+    }
+
+    fun togglePinnedColor(context: Context, color: Int, maxItems: Int = 12): Boolean {
+        val opaque = com.dualplane.inkglass.ink.ColorVariationEngine.opaque(color)
+        val list = parseColorList(prefs(context).getString(KEY_PINNED_COLORS, null))
+        val added = if (opaque in list) {
+            list.remove(opaque)
+            false
+        } else {
+            list.add(0, opaque)
+            while (list.size > maxItems) list.removeAt(list.lastIndex)
+            true
+        }
+        prefs(context).edit().putString(KEY_PINNED_COLORS, serializeColorList(list)).apply()
+        return added
+    }
+
+    fun isDynamicInkVariationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DYNAMIC_INK_VARIATION, false)
+
+    fun setDynamicInkVariationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DYNAMIC_INK_VARIATION, enabled).apply()
     }
 
     fun hasAiConfigured(context: Context): Boolean =

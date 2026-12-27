@@ -52,6 +52,7 @@ class InkCanvasView(context: Context) : View(context) {
     var holdToSnapEnabled: Boolean = true
     var autoStraightenHighlighter: Boolean = true
     var vanishingInkEnabled: Boolean = false
+    var dynamicInkVariationEnabled: Boolean = false
     var autoCompactEnabled: Boolean = false
     var screenSaliencyProvider: (() -> ScreenSaliencyLayoutEngine.OccupancyGrid?)? = null
     private val pendingCompactIds = LinkedHashSet<Long>()
@@ -1318,9 +1319,18 @@ class InkCanvasView(context: Context) : View(context) {
                             activeBrushEffective != BrushType.REDACT &&
                             activeBrushEffective != BrushType.CALLOUT
 
+                        val strokeColor = if (
+                            dynamicInkVariationEnabled &&
+                            finalSnapped == null &&
+                            (activeBrushEffective == BrushType.PEN || activeBrushEffective == BrushType.FOUNTAIN)
+                        ) {
+                            ColorVariationEngine.computeDynamicStrokeColor(activeColor, finalPts)
+                        } else {
+                            activeColor
+                        }
                         val stroke = InkStroke(
                             brush = activeBrushEffective,
-                            color = activeColor,
+                            color = strokeColor,
                             baseWidth = width,
                             opacity = opacity,
                             points = finalPts,
