@@ -85,8 +85,8 @@ class ScreenEyedropperOverlay(
     private inner class EyedropperLoupeView(
         context: Context,
         private val bmp: Bitmap,
-        startX: Float,
-        startY: Float
+        private val startX: Float,
+        private val startY: Float
     ) : View(context) {
 
         private val dp = resources.displayMetrics.density
