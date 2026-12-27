@@ -12,41 +12,60 @@ import org.junit.Test
 class SpenGestureEngineTest {
 
     @Test
-    fun hoverDoubleClickTogglesModeWithoutTriggeringSingleClickYield() {
+    fun hoverDoubleClickFiresImmediatelyOnPress2EvenAt450ms() {
         val eng = SpenGestureEngine()
-        assertEquals(Action.NONE, eng.onHoverButtonState(true, 1000L, ModeSwitchGesture.HOVER_DOUBLE_CLICK, true))
-        assertEquals(Action.NONE, eng.onHoverButtonState(false, 1080L, ModeSwitchGesture.HOVER_DOUBLE_CLICK, true))
+        // Click 1
+        assertEquals(Action.NONE, eng.onHoverButtonState(true, 1000L, ModeSwitchGesture.SMART_HYBRID, true))
+        assertEquals(Action.NONE, eng.onHoverButtonState(false, 1120L, ModeSwitchGesture.SMART_HYBRID, true))
         assertTrue(eng.hasPendingSingleHoverClick())
-        assertEquals(Action.NONE, eng.onHoverButtonState(true, 1200L, ModeSwitchGesture.HOVER_DOUBLE_CLICK, true))
-        assertEquals(Action.TOGGLE_MODE, eng.onHoverButtonState(false, 1270L, ModeSwitchGesture.HOVER_DOUBLE_CLICK, true))
+        // Click 2 pressed 450ms after Release 1 -> MUST toggle immediately & cancel pending Air Command yield!
+        assertEquals(Action.TOGGLE_MODE, eng.onHoverButtonState(true, 1570L, ModeSwitchGesture.SMART_HYBRID, true))
         assertFalse(eng.hasPendingSingleHoverClick())
+        // Release 2 must NOT re-arm single-click yield
+        assertEquals(Action.NONE, eng.onHoverButtonState(false, 1700L, ModeSwitchGesture.SMART_HYBRID, true))
+        assertFalse(eng.hasPendingSingleHoverClick())
+        assertEquals(Action.NONE, eng.onPendingSingleHoverClickExpired(2500L, true))
     }
 
     @Test
-    fun hoverSingleClickYieldsToNativeAirCommandAfterWindowExpires() {
+    fun singleHoverClickYieldsToAirCommandOnlyAfterFullWindow() {
         val eng = SpenGestureEngine()
-        assertEquals(Action.NONE, eng.onHoverButtonState(true, 1000L, ModeSwitchGesture.HOVER_DOUBLE_CLICK, true))
-        assertEquals(Action.NONE, eng.onHoverButtonState(false, 1090L, ModeSwitchGesture.HOVER_DOUBLE_CLICK, true))
-        assertEquals(Action.NONE, eng.onPendingSingleHoverClickExpired(1200L, true))
-        assertEquals(Action.YIELD_NATIVE_SPEN, eng.onPendingSingleHoverClickExpired(1500L, true))
+        assertEquals(Action.NONE, eng.onHoverButtonState(true, 1000L, ModeSwitchGesture.SMART_HYBRID, true))
+        assertEquals(Action.NONE, eng.onHoverButtonState(false, 1100L, ModeSwitchGesture.SMART_HYBRID, true))
+        assertTrue(eng.hasPendingSingleHoverClick())
+        assertEquals(Action.NONE, eng.onPendingSingleHoverClickExpired(1550L, true))
+        assertEquals(Action.YIELD_NATIVE_SPEN, eng.onPendingSingleHoverClickExpired(1720L, true))
     }
 
     @Test
-    fun clickThenTapTogglesOnQuickTapAndIgnoresLongDrag() {
+    fun smartHybridButtonQuickTapTogglesButBarrelDragErases() {
         val eng = SpenGestureEngine()
-        // Arm with hover click
-        eng.onHoverButtonState(true, 1000L, ModeSwitchGesture.CLICK_THEN_TAP, true)
-        eng.onHoverButtonState(false, 1070L, ModeSwitchGesture.CLICK_THEN_TAP, true)
-        // Quick tap within 380ms
-        assertTrue(eng.onTipDown(100f, 100f, barrelHeld = false, nowMs = 1200L, profile = ModeSwitchGesture.CLICK_THEN_TAP))
-        assertEquals(Action.TOGGLE_MODE, eng.onTipUp(106f, 104f, density = 2f, barrelHeld = false, nowMs = 1280L, profile = ModeSwitchGesture.CLICK_THEN_TAP, nativeCoexistence = true))
+        // Quick tap with barrel button held -> TOGGLE_MODE
+        assertFalse(eng.onTipDown(300f, 300f, barrelHeld = true, nowMs = 2000L, profile = ModeSwitchGesture.SMART_HYBRID))
+        eng.onTipMove(306f, 304f)
+        assertEquals(
+            Action.TOGGLE_MODE,
+            eng.onTipUp(306f, 304f, density = 2f, barrelHeld = true, nowMs = 2120L, profile = ModeSwitchGesture.SMART_HYBRID, nativeCoexistence = true)
+        )
+        // Drag >20dp with barrel button held -> NONE (barrel eraser stays active)
+        eng.onTipDown(300f, 300f, barrelHeld = true, nowMs = 3000L, profile = ModeSwitchGesture.SMART_HYBRID)
+        eng.onTipMove(420f, 300f)
+        assertEquals(
+            Action.NONE,
+            eng.onTipUp(420f, 300f, density = 2f, barrelHeld = true, nowMs = 3150L, profile = ModeSwitchGesture.SMART_HYBRID, nativeCoexistence = true)
+        )
+    }
 
-        // Arm again, but drag far -> must NOT toggle
-        eng.onHoverButtonState(true, 2000L, ModeSwitchGesture.CLICK_THEN_TAP, true)
-        eng.onHoverButtonState(false, 2060L, ModeSwitchGesture.CLICK_THEN_TAP, true)
-        eng.onTipDown(100f, 100f, barrelHeld = false, nowMs = 2150L, profile = ModeSwitchGesture.CLICK_THEN_TAP)
-        eng.onTipMove(250f, 100f)
-        assertEquals(Action.NONE, eng.onTipUp(250f, 100f, density = 2f, barrelHeld = false, nowMs = 2230L, profile = ModeSwitchGesture.CLICK_THEN_TAP, nativeCoexistence = true))
+    @Test
+    fun clickThenTapSuppressesDotAndTogglesMode() {
+        val eng = SpenGestureEngine()
+        assertEquals(Action.NONE, eng.onHoverButtonState(true, 1000L, ModeSwitchGesture.CLICK_THEN_TAP, true))
+        assertEquals(Action.NONE, eng.onHoverButtonState(false, 1080L, ModeSwitchGesture.CLICK_THEN_TAP, true))
+        assertTrue(eng.onTipDown(400f, 500f, barrelHeld = false, nowMs = 1280L, profile = ModeSwitchGesture.CLICK_THEN_TAP))
+        assertEquals(
+            Action.TOGGLE_MODE,
+            eng.onTipUp(405f, 502f, density = 2f, barrelHeld = false, nowMs = 1380L, profile = ModeSwitchGesture.CLICK_THEN_TAP, nativeCoexistence = true)
+        )
     }
 
     @Test
@@ -55,45 +74,37 @@ class SpenGestureEngineTest {
         assertEquals(Action.NONE, eng.onHoverButtonState(true, 1000L, ModeSwitchGesture.HOVER_LONG_PRESS, true))
         assertEquals(Action.NONE, eng.onHoverButtonState(true, 1300L, ModeSwitchGesture.HOVER_LONG_PRESS, true))
         assertEquals(Action.TOGGLE_MODE, eng.onHoverButtonState(true, 1450L, ModeSwitchGesture.HOVER_LONG_PRESS, true))
-        // Release after already firing must not double-fire
-        assertEquals(Action.NONE, eng.onHoverButtonState(false, 1520L, ModeSwitchGesture.HOVER_LONG_PRESS, true))
+        assertEquals(Action.NONE, eng.onHoverButtonState(false, 1600L, ModeSwitchGesture.HOVER_LONG_PRESS, true))
     }
 
     @Test
-    fun holdButtonSingleTapTogglesWhileBarrelDragRemainsEraser() {
+    fun quickNoteHoldBarrelDoubleTapYieldsWhenHoverDoubleClickProfileActive() {
         val eng = SpenGestureEngine()
-        // Quick tap with barrel held -> toggle
-        eng.onTipDown(200f, 200f, barrelHeld = true, nowMs = 1000L, profile = ModeSwitchGesture.BUTTON_SINGLE_TAP)
-        assertEquals(Action.TOGGLE_MODE, eng.onTipUp(205f, 203f, density = 2f, barrelHeld = true, nowMs = 1120L, profile = ModeSwitchGesture.BUTTON_SINGLE_TAP, nativeCoexistence = true))
-
-        // Drag >18dp with barrel held -> NOT toggle (stays Eraser!)
-        eng.onTipDown(200f, 200f, barrelHeld = true, nowMs = 2000L, profile = ModeSwitchGesture.BUTTON_SINGLE_TAP)
-        eng.onTipMove(320f, 200f)
-        assertEquals(Action.NONE, eng.onTipUp(320f, 200f, density = 2f, barrelHeld = true, nowMs = 2150L, profile = ModeSwitchGesture.BUTTON_SINGLE_TAP, nativeCoexistence = true))
+        eng.onTipDown(500f, 500f, barrelHeld = true, nowMs = 1000L, profile = ModeSwitchGesture.HOVER_DOUBLE_CLICK)
+        assertEquals(
+            Action.NONE,
+            eng.onTipUp(502f, 501f, density = 2f, barrelHeld = true, nowMs = 1090L, profile = ModeSwitchGesture.HOVER_DOUBLE_CLICK, nativeCoexistence = true)
+        )
+        eng.onTipDown(503f, 501f, barrelHeld = true, nowMs = 1200L, profile = ModeSwitchGesture.HOVER_DOUBLE_CLICK)
+        assertEquals(
+            Action.YIELD_NATIVE_SPEN,
+            eng.onTipUp(504f, 502f, density = 2f, barrelHeld = true, nowMs = 1290L, profile = ModeSwitchGesture.HOVER_DOUBLE_CLICK, nativeCoexistence = true)
+        )
     }
 
     @Test
-    fun barrelDoubleTapYieldsToNativeQuickNoteWhenCoexistenceEnabled() {
+    fun standbyStylusKeyDoubleClickWakesOnPress2() {
         val eng = SpenGestureEngine()
-        eng.onTipDown(300f, 300f, barrelHeld = true, nowMs = 1000L, profile = ModeSwitchGesture.HOVER_DOUBLE_CLICK)
-        assertEquals(Action.NONE, eng.onTipUp(302f, 302f, density = 2f, barrelHeld = true, nowMs = 1070L, profile = ModeSwitchGesture.HOVER_DOUBLE_CLICK, nativeCoexistence = true))
-        eng.onTipDown(305f, 305f, barrelHeld = true, nowMs = 1220L, profile = ModeSwitchGesture.HOVER_DOUBLE_CLICK)
-        assertEquals(Action.YIELD_NATIVE_SPEN, eng.onTipUp(306f, 306f, density = 2f, barrelHeld = true, nowMs = 1290L, profile = ModeSwitchGesture.HOVER_DOUBLE_CLICK, nativeCoexistence = true))
+        assertEquals(Action.NONE, eng.onStylusKeyButton(true, 1000L, ModeSwitchGesture.SMART_HYBRID))
+        assertEquals(Action.NONE, eng.onStylusKeyButton(false, 1100L, ModeSwitchGesture.SMART_HYBRID))
+        assertEquals(Action.TOGGLE_MODE, eng.onStylusKeyButton(true, 1450L, ModeSwitchGesture.SMART_HYBRID))
+        assertEquals(Action.NONE, eng.onStylusKeyButton(false, 1550L, ModeSwitchGesture.SMART_HYBRID))
     }
 
     @Test
-    fun standbyStylusKeyButtonDoubleClickWakesDrawMode() {
-        val eng = SpenGestureEngine()
-        assertEquals(Action.NONE, eng.onStylusKeyButton(true, 1000L, ModeSwitchGesture.HOVER_DOUBLE_CLICK))
-        assertEquals(Action.NONE, eng.onStylusKeyButton(false, 1080L, ModeSwitchGesture.HOVER_DOUBLE_CLICK))
-        assertEquals(Action.NONE, eng.onStylusKeyButton(true, 1210L, ModeSwitchGesture.HOVER_DOUBLE_CLICK))
-        assertEquals(Action.TOGGLE_MODE, eng.onStylusKeyButton(false, 1270L, ModeSwitchGesture.HOVER_DOUBLE_CLICK))
-    }
-
-    @Test
-    fun nativeAirCommandWindowIsRecognizedForAutoYield() {
+    fun nativeSpenSystemPackagesRecognized() {
         assertTrue(OverlayCoexistenceProtocol.isNativeSpenSystemWindow("com.samsung.android.service.aircommand"))
         assertTrue(OverlayCoexistenceProtocol.isNativeSpenSystemWindow("xyz.inspoapps.spenpro"))
-        assertFalse(OverlayCoexistenceProtocol.isNativeSpenSystemWindow("org.mozilla.fenix"))
+        assertFalse(OverlayCoexistenceProtocol.isNativeSpenSystemWindow("com.android.chrome"))
     }
 }

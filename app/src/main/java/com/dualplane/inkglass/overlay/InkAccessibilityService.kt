@@ -647,6 +647,9 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     private fun handleSpenGestureAction(action: SpenGestureEngine.Action) {
+        if (action != SpenGestureEngine.Action.NONE) {
+            Log.i("InkGlassSpen", "action=$action standby=$stylusStandbyActive yield=$nativeSpenYieldActive")
+        }
         when (action) {
             SpenGestureEngine.Action.TOGGLE_MODE -> triggerSpenModeSwitch()
             SpenGestureEngine.Action.YIELD_NATIVE_SPEN -> triggerNativeSpenYield(4500L)
@@ -687,6 +690,8 @@ class InkAccessibilityService : AccessibilityService() {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (barrelHeld) cancelPendingSingleHoverClick()
+                Log.i("InkGlassSpen", "btn act=${event.actionMasked} barrel=$barrelHeld profile=${profile.id}")
                 val act = spenGestureEngine.onHoverButtonState(barrelHeld, nowMs, profile, nativeCoex)
                 if (act != SpenGestureEngine.Action.NONE) {
                     cancelPendingSingleHoverClick()
@@ -705,6 +710,7 @@ class InkAccessibilityService : AccessibilityService() {
                 }
             }
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT -> {
+                if (barrelHeld) cancelPendingSingleHoverClick()
                 val act = spenGestureEngine.onHoverButtonState(barrelHeld, nowMs, profile, nativeCoex)
                 if (act != SpenGestureEngine.Action.NONE) {
                     cancelPendingSingleHoverClick()

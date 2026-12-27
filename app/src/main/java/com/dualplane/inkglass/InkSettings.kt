@@ -218,7 +218,7 @@ object InkSettings {
 
     fun getSpenSwitchGesture(context: Context): com.dualplane.inkglass.overlay.SpenGestureEngine.ModeSwitchGesture =
         com.dualplane.inkglass.overlay.SpenGestureEngine.ModeSwitchGesture.fromId(
-            prefs(context).getString(KEY_SPEN_SWITCH_GESTURE, "HOVER_DOUBLE_CLICK")
+            prefs(context).getString(KEY_SPEN_SWITCH_GESTURE, "SMART_HYBRID")
         )
 
     fun setSpenSwitchGesture(context: Context, gesture: com.dualplane.inkglass.overlay.SpenGestureEngine.ModeSwitchGesture) {
