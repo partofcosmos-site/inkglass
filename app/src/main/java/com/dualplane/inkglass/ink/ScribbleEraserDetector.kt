@@ -327,7 +327,7 @@ object ScribbleEraserDetector {
                     ResampledPt(snap.x1, snap.y1),
                     ResampledPt(snap.x2, snap.y2)
                 )
-                is SnappedGeometry.Rect -> listOf(
+                is SnappedGeometry.Rectangle -> listOf(
                     ResampledPt(snap.left, snap.top),
                     ResampledPt(snap.right, snap.top),
                     ResampledPt(snap.right, snap.bottom),
@@ -355,8 +355,8 @@ object ScribbleEraserDetector {
                     out
                 }
                 is SnappedGeometry.CalloutBadge -> listOf(
-                    ResampledPt(snap.x, snap.y),
-                    ResampledPt(snap.tipX, snap.tipY)
+                    ResampledPt(snap.cx, snap.cy),
+                    ResampledPt(snap.targetX, snap.targetY)
                 )
                 is SnappedGeometry.SpotlightRect -> emptyList()
             }
