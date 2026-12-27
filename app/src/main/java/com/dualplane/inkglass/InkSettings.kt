@@ -39,6 +39,8 @@ object InkSettings {
     private const val KEY_AI_SHEET_Y_FRAC = "ai_sheet_y_frac_v1451"
     private const val KEY_SPEN_SWITCH_GESTURE = "spen_switch_gesture_v146"
     private const val KEY_NATIVE_SPEN_COEXISTENCE = "native_spen_coexistence_v146"
+    private const val KEY_SUPPRESS_AIR_CMD = "suppress_air_cmd_active_v1472"
+    private const val KEY_AIR_CMD_SAVED_PREV = "air_cmd_saved_prev_v1472"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -238,6 +240,24 @@ object InkSettings {
 
     fun setNativeSpenCoexistenceEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_NATIVE_SPEN_COEXISTENCE, enabled).apply()
+    }
+
+    fun isSuppressAirCommandEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SUPPRESS_AIR_CMD, true)
+
+    fun setSuppressAirCommandEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SUPPRESS_AIR_CMD, enabled).apply()
+    }
+
+    fun getSavedAirCommandPrev(context: Context): Int =
+        prefs(context).getInt(KEY_AIR_CMD_SAVED_PREV, -1)
+
+    fun setSavedAirCommandPrev(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_AIR_CMD_SAVED_PREV, value).commit()
+    }
+
+    fun clearSavedAirCommandPrev(context: Context) {
+        prefs(context).edit().remove(KEY_AIR_CMD_SAVED_PREV).commit()
     }
 
     private fun parseColorList(raw: String?): MutableList<Int> {

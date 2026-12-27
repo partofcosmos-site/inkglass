@@ -63,12 +63,18 @@ class InkOverlayService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 )
                 isActive = true
+                val hasStylus = android.view.InputDevice.getDeviceIds().any {
+                    val d = android.view.InputDevice.getDevice(it)
+                    d != null && d.supportsSource(android.view.InputDevice.SOURCE_STYLUS) && !d.isVirtual
+                }
+                AirCommandSuppressor.suppressIfEnabled(this, hasStylus)
             }
         }
         return START_NOT_STICKY
     }
 
     private fun closeAndStopSelf() {
+        AirCommandSuppressor.restoreIfSuppressed(this)
         host?.detach()
         host = null
         isActive = false
@@ -82,6 +88,7 @@ class InkOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        AirCommandSuppressor.restoreIfSuppressed(this)
         host?.detach()
         host = null
         isActive = false

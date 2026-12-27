@@ -1,3 +1,7 @@
 -keepattributes Signature,InnerClasses,EnclosingMethod
 -keep class com.dualplane.inkglass.** { *; }
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
 -dontwarn androidx.input.**
+-dontwarn rikka.shizuku.**
+-dontwarn moe.shizuku.**

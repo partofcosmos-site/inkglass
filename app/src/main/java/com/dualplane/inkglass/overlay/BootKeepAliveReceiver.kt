@@ -46,5 +46,11 @@ class BootKeepAliveReceiver : BroadcastReceiver() {
         }.onFailure { err ->
             Log.w("InkGlassBoot", "Boot self-heal skipped (grant WRITE_SECURE_SETTINGS via ADB): ${err.message}")
         }
+
+        // Crash-recovery guard: restore air_cmd_with_pen_button if InkGlass died while overlay was active
+        AirCommandSuppressor.recoverIfOrphaned(
+            context,
+            overlayActive = InkAccessibilityService.isOverlayVisible || InkOverlayService.isActive
+        )
     }
 }

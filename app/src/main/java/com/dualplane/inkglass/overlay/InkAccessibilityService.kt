@@ -64,6 +64,7 @@ class InkAccessibilityService : AccessibilityService() {
     private var pendingSingleHoverClickRunnable: Runnable? = null
     private var nativeSpenYieldReleaseRunnable: Runnable? = null
     private var lastForegroundPkg: String? = null
+    private var lastLoggedHoverPressed: Boolean = false
     @Volatile private var cachedSaliencyGrid: com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine.OccupancyGrid? = null
     @Volatile private var lastSaliencyCaptureMs: Long = 0L
     @Volatile private var saliencyCaptureInFlight: Boolean = false
@@ -183,6 +184,14 @@ class InkAccessibilityService : AccessibilityService() {
                     if (intent.hasExtra("set_cts_hold")) {
                         InkSettings.setVolChordCtsHoldEnabled(this@InkAccessibilityService, intent.getBooleanExtra("set_cts_hold", true))
                     }
+                    if (intent.hasExtra("set_suppress_air_cmd")) {
+                        InkSettings.setSuppressAirCommandEnabled(this@InkAccessibilityService, intent.getBooleanExtra("set_suppress_air_cmd", true))
+                        mainHandler.post { syncAirCommandSuppression() }
+                    }
+                    if (intent.hasExtra("show_overlay")) {
+                        val want = intent.getBooleanExtra("show_overlay", false)
+                        mainHandler.post { if (want) { if (host == null) showOverlay(glassPad = false) } else hideOverlay() }
+                    }
                     Log.i(
                         "InkGlassChord",
                         "diag volChord=${InkSettings.isVolChordEnabled(this@InkAccessibilityService)} " +
@@ -208,6 +217,7 @@ class InkAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        AirCommandSuppressor.recoverIfOrphaned(this, overlayActive = host != null)
         registerSpenReceiver()
         registerCtsReceiver()
         syncStylusHoverCorner()
@@ -294,20 +304,23 @@ class InkAccessibilityService : AccessibilityService() {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY || code == KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY) {
             if (host != null && overlayWindowVisible && stylusSplitCapableActive &&
-                (stylusStandbyActive || airCommandOpenedInGraceWindow) &&
                 event.repeatCount == 0 && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
             ) {
+                val isDown = event.action == KeyEvent.ACTION_DOWN
                 val profile = InkSettings.getSpenSwitchGesture(this)
+                Log.i("InkGlassSpen", "key_stylus code=$code down=$isDown standby=$stylusStandbyActive profile=${profile.id}")
                 val action = spenGestureEngine.onStylusKeyButton(
-                    isDown = event.action == KeyEvent.ACTION_DOWN,
+                    isDown = isDown,
                     nowMs = SystemClock.uptimeMillis(),
                     profile = profile
                 )
                 if (action == SpenGestureEngine.Action.TOGGLE_MODE) {
                     mainHandler.post { triggerSpenModeSwitch() }
                 }
+                if (AirCommandSuppressor.isCurrentlySuppressed(this)) {
+                    return true
+                }
             }
-            // NEVER consume native stylus key events so Samsung Air Command / S Pen Pro stay 100% intact.
             return super.onKeyEvent(event)
         }
         if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -558,11 +571,21 @@ class InkAccessibilityService : AccessibilityService() {
                 h.setCanvasTouchable(false)
             }
         }
+        syncAirCommandSuppression()
         syncStylusHoverCorner()
         OverlayTileService.requestSync(this)
     }
 
+    fun syncAirCommandSuppression() {
+        if (host != null && overlayWindowVisible && !nativeSpenYieldActive) {
+            AirCommandSuppressor.suppressIfEnabled(this, hasHardwareStylus())
+        } else {
+            AirCommandSuppressor.restoreIfSuppressed(this)
+        }
+    }
+
     fun hideOverlay() {
+        AirCommandSuppressor.restoreIfSuppressed(this)
         volumeChord.onOverlayHidden()
         cancelPendingSingleHoverClick()
         cancelNativeSpenYieldRelease()
@@ -709,14 +732,19 @@ class InkAccessibilityService : AccessibilityService() {
         if (!isStylus) return
 
         val profile = InkSettings.getSpenSwitchGesture(this)
-        val nativeCoex = InkSettings.isNativeSpenCoexistenceEnabled(this)
+        val airCmdSuppressed = AirCommandSuppressor.isCurrentlySuppressed(this)
+        val nativeCoex = InkSettings.isNativeSpenCoexistenceEnabled(this) && !airCmdSuppressed
         val nowMs = SystemClock.uptimeMillis()
-        val barrelHeld = (event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+        val actionBtnStylus = (event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY ||
+            event.actionButton == MotionEvent.BUTTON_STYLUS_SECONDARY)
+        val barrelHeld = ((event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0) ||
+            (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS && actionBtnStylus)
 
         when (event.actionMasked) {
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 if (barrelHeld) cancelPendingSingleHoverClick()
-                Log.i("InkGlassSpen", "btn act=${event.actionMasked} barrel=$barrelHeld profile=${profile.id}")
+                lastLoggedHoverPressed = barrelHeld
+                Log.i("InkGlassSpen", "btn act=${event.actionMasked} barrel=$barrelHeld suppressed=$airCmdSuppressed profile=${profile.id}")
                 val act = spenGestureEngine.onHoverButtonState(barrelHeld, nowMs, profile, nativeCoex)
                 if (act != SpenGestureEngine.Action.NONE) {
                     cancelPendingSingleHoverClick()
@@ -726,7 +754,7 @@ class InkAccessibilityService : AccessibilityService() {
                         pendingSingleHoverClickRunnable = null
                         val expired = spenGestureEngine.onPendingSingleHoverClickExpired(
                             SystemClock.uptimeMillis(),
-                            InkSettings.isNativeSpenCoexistenceEnabled(this)
+                            InkSettings.isNativeSpenCoexistenceEnabled(this) && !AirCommandSuppressor.isCurrentlySuppressed(this)
                         )
                         handleSpenGestureAction(expired)
                     }
@@ -736,6 +764,10 @@ class InkAccessibilityService : AccessibilityService() {
             }
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT -> {
                 if (barrelHeld) cancelPendingSingleHoverClick()
+                if (barrelHeld != lastLoggedHoverPressed) {
+                    lastLoggedHoverPressed = barrelHeld
+                    Log.i("InkGlassSpen", "hover_btn act=${event.actionMasked} barrel=$barrelHeld suppressed=$airCmdSuppressed profile=${profile.id}")
+                }
                 val act = spenGestureEngine.onHoverButtonState(barrelHeld, nowMs, profile, nativeCoex)
                 if (act != SpenGestureEngine.Action.NONE) {
                     cancelPendingSingleHoverClick()
@@ -745,7 +777,7 @@ class InkAccessibilityService : AccessibilityService() {
                         pendingSingleHoverClickRunnable = null
                         val expired = spenGestureEngine.onPendingSingleHoverClickExpired(
                             SystemClock.uptimeMillis(),
-                            InkSettings.isNativeSpenCoexistenceEnabled(this)
+                            InkSettings.isNativeSpenCoexistenceEnabled(this) && !AirCommandSuppressor.isCurrentlySuppressed(this)
                         )
                         handleSpenGestureAction(expired)
                     }
@@ -946,6 +978,7 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        AirCommandSuppressor.restoreIfSuppressed(this)
         hideOverlay()
         cleanupTriggers()
         isRunning = false

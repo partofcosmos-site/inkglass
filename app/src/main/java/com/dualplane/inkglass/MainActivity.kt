@@ -272,8 +272,18 @@ class MainActivity : Activity() {
             ) { InkSettings.setSpenButtonEraserEnabled(this, it) })
             trigCard.addView(makeDivider(dp))
             trigCard.addView(makeSwitchRow(
+                title = "Suppress Samsung Air Command while InkGlass is active",
+                subtitle = "Temporarily sets air_cmd_with_pen_button=0 while InkGlass is open so hover double-click toggles mode cleanly; restores on close",
+                checked = InkSettings.isSuppressAirCommandEnabled(this),
+                dp = dp
+            ) {
+                InkSettings.setSuppressAirCommandEnabled(this, it)
+                InkAccessibilityService.instance?.syncAirCommandSuppression()
+            })
+            trigCard.addView(makeDivider(dp))
+            trigCard.addView(makeSwitchRow(
                 title = "Native S Pen Coexistence",
-                subtitle = "Auto-yield for Air Command, Quick Note & Air View (single hover-click yields 4.5s)",
+                subtitle = "Auto-yield for Air Command, Quick Note & Air View when suppression is off",
                 checked = InkSettings.isNativeSpenCoexistenceEnabled(this),
                 dp = dp
             ) { InkSettings.setNativeSpenCoexistenceEnabled(this, it) })
