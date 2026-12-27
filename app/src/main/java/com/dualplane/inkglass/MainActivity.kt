@@ -270,6 +270,69 @@ class MainActivity : Activity() {
                 checked = InkSettings.isSpenButtonEraserEnabled(this),
                 dp = dp
             ) { InkSettings.setSpenButtonEraserEnabled(this, it) })
+            trigCard.addView(makeDivider(dp))
+            trigCard.addView(makeSwitchRow(
+                title = "Native S Pen Coexistence",
+                subtitle = "Auto-yield for Air Command, Quick Note & Air View (single hover-click yields 4.5s)",
+                checked = InkSettings.isNativeSpenCoexistenceEnabled(this),
+                dp = dp
+            ) { InkSettings.setNativeSpenCoexistenceEnabled(this, it) })
+            trigCard.addView(makeDivider(dp))
+
+            var currentGesture = com.dualplane.inkglass.overlay.SpenGestureEngine.ModeSwitchGesture.fromId(
+                InkSettings.getSpenSwitchGesture(this)
+            )
+            lateinit var gestureSubTv: TextView
+            lateinit var gesturePillTv: TextView
+            val gestureRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (10 * dp).toInt(), 0, (10 * dp).toInt())
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    currentGesture = currentGesture.next()
+                    InkSettings.setSpenSwitchGesture(this@MainActivity, currentGesture.id)
+                    gesturePillTv.text = currentGesture.label
+                    gestureSubTv.text = currentGesture.summary
+                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                }
+            }
+            val gTextCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (10 * dp).toInt()
+                }
+            }
+            gTextCol.addView(TextView(this).apply {
+                text = "S Pen Mode-Switch Gesture"
+                setTextColor(0xFFF1F5F9.toInt())
+                textSize = 14.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+            gestureSubTv = TextView(this).apply {
+                text = currentGesture.summary
+                setTextColor(0xFF94A3B8.toInt())
+                textSize = 12f
+                setPadding(0, (2 * dp).toInt(), 0, 0)
+            }
+            gTextCol.addView(gestureSubTv)
+            gestureRow.addView(gTextCol)
+            gesturePillTv = TextView(this).apply {
+                text = currentGesture.label
+                setTextColor(0xFFBAE6FD.toInt())
+                textSize = 11.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 999f
+                    setColor(0x2838BDF8)
+                    setStroke((1 * dp).toInt(), 0x6638BDF8)
+                }
+            }
+            gestureRow.addView(gesturePillTv)
+            trigCard.addView(gestureRow)
         }
         root.addView(trigCard)
 
@@ -491,6 +554,7 @@ class MainActivity : Activity() {
             gestureCard.addView(r)
         }
         addGestureRow("S Pen Btn", 0xFFBAE6FD.toInt(), 0x2438BDF8, "Hold S Pen barrel button while touching to erase cleanly")
+        addGestureRow("S Pen 2\u00D7", 0xFFA7F3D0.toInt(), 0x2410B981, "Double-click S Pen while hovering to toggle S Pen Draw \u2194 Standby (single click yields to Air Command)")
         addGestureRow("— Min", 0xFFBAE6FD.toInt(), 0x2438BDF8, "Tap = Edge Sidebar · Long-press = Floating Orb")
         addGestureRow("2F / 3F Tap", 0xFF34D399.toInt(), 0x1E34D399, "2-finger tap Undo · 3-finger tap Redo")
         addGestureRow("Hold 0.4s", 0xFFFDE68A.toInt(), 0x22F59E0B, "Auto-snap straight lines, arrows, rectangles & circles")

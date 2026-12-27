@@ -43,6 +43,17 @@ object OverlayCoexistenceProtocol {
         "com.android.credentialmanager"
     )
 
+    /** Samsung native S Pen / Air Command surfaces that InkGlass must auto-yield stylus interception to. */
+    private val NATIVE_SPEN_SYSTEM_PACKAGES = setOf(
+        "com.samsung.android.service.aircommand",
+        "xyz.inspoapps.spenpro"
+    )
+
+    fun isNativeSpenSystemWindow(pkgName: String?): Boolean {
+        val pkg = pkgName?.trim()?.lowercase().orEmpty()
+        return pkg.isNotEmpty() && pkg in NATIVE_SPEN_SYSTEM_PACKAGES
+    }
+
     /**
      * Pure predicate (JVM unit-testable) for Android 14-17 tapjacking protection:
      * When sensitive system surfaces (Media Picker / PhotoPicker, PackageInstaller,

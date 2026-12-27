@@ -55,6 +55,13 @@ class InkAccessibilityService : AccessibilityService() {
     private var stylusYieldedToPeerOverlay = false
     private var stylusStandbyActive = false
     private var overlayWindowVisible = true
+    private var stylusSplitCapableActive = false
+    private val spenGestureEngine = SpenGestureEngine()
+    private var nativeSpenYieldActive = false
+    private var nativeSpenWindowActive = false
+    private var suppressClickTapDot = false
+    private var pendingSingleHoverClickRunnable: Runnable? = null
+    private var nativeSpenYieldReleaseRunnable: Runnable? = null
     private var lastForegroundPkg: String? = null
     @Volatile private var cachedSaliencyGrid: com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine.OccupancyGrid? = null
     @Volatile private var lastSaliencyCaptureMs: Long = 0L
@@ -284,6 +291,23 @@ class InkAccessibilityService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY || code == KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY) {
+            if (host != null && overlayWindowVisible && stylusSplitCapableActive && stylusStandbyActive &&
+                event.repeatCount == 0 && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
+            ) {
+                val profile = SpenGestureEngine.ModeSwitchGesture.fromId(InkSettings.getSpenSwitchGesture(this))
+                val action = spenGestureEngine.onStylusKeyButton(
+                    isDown = event.action == KeyEvent.ACTION_DOWN,
+                    nowMs = SystemClock.uptimeMillis(),
+                    profile = profile
+                )
+                if (action == SpenGestureEngine.Action.TOGGLE_MODE) {
+                    mainHandler.post { triggerSpenModeSwitch() }
+                }
+            }
+            // NEVER consume native stylus key events so Samsung Air Command / S Pen Pro stay 100% intact.
+            return super.onKeyEvent(event)
+        }
         if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
             return super.onKeyEvent(event)
         }
@@ -377,9 +401,21 @@ class InkAccessibilityService : AccessibilityService() {
             host?.setSensitiveYield(true)
             return
         }
+        // Native Samsung S Pen Coexistence: auto-yield SOURCE_STYLUS when Air Command or S Pen Pro opens
+        if (InkSettings.isNativeSpenCoexistenceEnabled(this) && OverlayCoexistenceProtocol.isNativeSpenSystemWindow(pkg)) {
+            if (!nativeSpenWindowActive) {
+                nativeSpenWindowActive = true
+                syncStylusInterceptionState()
+            }
+            return
+        }
         if (pkg == "com.android.systemui") return
 
-        // Normal foreground app resumed -> restore overlay seamlessly & refresh saliency map silently
+        // Normal foreground app resumed -> restore overlay & stylus interception seamlessly
+        if (nativeSpenWindowActive) {
+            nativeSpenWindowActive = false
+            syncStylusInterceptionState()
+        }
         host?.setSensitiveYield(false)
         if (pkg != lastForegroundPkg) {
             lastForegroundPkg = pkg
@@ -474,6 +510,11 @@ class InkAccessibilityService : AccessibilityService() {
         )
         stylusStandbyActive = false
         overlayWindowVisible = true
+        stylusSplitCapableActive = stylusSplitCapable
+        nativeSpenYieldActive = false
+        nativeSpenWindowActive = false
+        suppressClickTapDot = false
+        spenGestureEngine.reset()
         host = DualWindowOverlayHost(
             context = this,
             windowType = coexistentType,
@@ -481,24 +522,16 @@ class InkAccessibilityService : AccessibilityService() {
             onCompositeScreenshotRequest = { captureCompositeScreenshot() },
             onAiCaptureRequest = { onCaptured -> captureCompositeBitmapForAi(onCaptured) },
             onRawScreenCaptureRequest = { onCaptured -> captureRawScreenForEyedropper(onCaptured) },
-            onPassthroughModeChanged = { passthrough, inGlassPad ->
-                updateStylusInterception(
-                    enableStylusSplit = passthrough && !inGlassPad && !stylusStandbyActive && overlayWindowVisible && stylusSplitCapable
-                )
+            onPassthroughModeChanged = { _, _ ->
+                syncStylusInterceptionState()
             },
             onStylusStandbyChanged = { standby ->
                 stylusStandbyActive = standby
-                val h = host
-                updateStylusInterception(
-                    enableStylusSplit = (h?.isPassthrough == true) && (h?.isGlassPad != true) && !standby && overlayWindowVisible && stylusSplitCapable
-                )
+                syncStylusInterceptionState()
             },
             onWindowVisibilityChangedCallback = { visible ->
                 overlayWindowVisible = visible
-                val h = host
-                updateStylusInterception(
-                    enableStylusSplit = visible && (h?.isPassthrough == true) && (h?.isGlassPad != true) && !stylusStandbyActive && stylusSplitCapable
-                )
+                syncStylusInterceptionState()
             },
             onCloseRequested = { hideOverlay() },
             onTwoFingerScrollRequest = { x1, y1, x2, y2, dur ->
@@ -519,8 +552,15 @@ class InkAccessibilityService : AccessibilityService() {
 
     fun hideOverlay() {
         volumeChord.onOverlayHidden()
+        cancelPendingSingleHoverClick()
+        cancelNativeSpenYieldRelease()
         stylusStandbyActive = false
         overlayWindowVisible = true
+        stylusSplitCapableActive = false
+        nativeSpenYieldActive = false
+        nativeSpenWindowActive = false
+        suppressClickTapDot = false
+        spenGestureEngine.reset()
         updateStylusInterception(enableStylusSplit = false)
         stylusCapturedOverlay = null
         stylusYieldedToPeerOverlay = false
@@ -558,16 +598,133 @@ class InkAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun syncStylusInterceptionState() {
+        val h = host
+        val shouldIntercept = h != null &&
+            h.isPassthrough &&
+            !h.isGlassPad &&
+            !stylusStandbyActive &&
+            overlayWindowVisible &&
+            stylusSplitCapableActive &&
+            !nativeSpenYieldActive &&
+            !nativeSpenWindowActive
+        updateStylusInterception(enableStylusSplit = shouldIntercept)
+    }
+
+    private fun cancelPendingSingleHoverClick() {
+        pendingSingleHoverClickRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSingleHoverClickRunnable = null
+    }
+
+    private fun cancelNativeSpenYieldRelease() {
+        nativeSpenYieldReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
+        nativeSpenYieldReleaseRunnable = null
+    }
+
+    private fun triggerSpenModeSwitch() {
+        val h = host ?: return
+        cancelPendingSingleHoverClick()
+        cancelNativeSpenYieldRelease()
+        nativeSpenYieldActive = false
+        h.toolbarView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        h.togglePrimaryMode()
+    }
+
+    private fun triggerNativeSpenYield(durationMs: Long = 4500L) {
+        val h = host ?: return
+        if (!InkSettings.isNativeSpenCoexistenceEnabled(this)) return
+        cancelNativeSpenYieldRelease()
+        nativeSpenYieldActive = true
+        syncStylusInterceptionState()
+        h.showNativeSpenYieldBanner(durationMs / 1000f)
+        val release = Runnable {
+            nativeSpenYieldReleaseRunnable = null
+            nativeSpenYieldActive = false
+            syncStylusInterceptionState()
+        }
+        nativeSpenYieldReleaseRunnable = release
+        mainHandler.postDelayed(release, durationMs)
+    }
+
+    private fun handleSpenGestureAction(action: SpenGestureEngine.Action) {
+        when (action) {
+            SpenGestureEngine.Action.TOGGLE_MODE -> triggerSpenModeSwitch()
+            SpenGestureEngine.Action.YIELD_NATIVE_SPEN -> triggerNativeSpenYield(4500L)
+            SpenGestureEngine.Action.NONE -> Unit
+        }
+    }
+
+    /**
+     * Standby hover-button fallback called from DualWindowOverlayHost's toolbarView when
+     * hovering the S Pen over the dock/orb in Standby mode.
+     */
+    fun onToolbarStandbyHoverButton(pressed: Boolean) {
+        if (host == null || !stylusStandbyActive || !stylusSplitCapableActive) return
+        val profile = SpenGestureEngine.ModeSwitchGesture.fromId(InkSettings.getSpenSwitchGesture(this))
+        val action = spenGestureEngine.onHoverButtonState(
+            pressed = pressed,
+            nowMs = SystemClock.uptimeMillis(),
+            profile = profile,
+            nativeCoexistence = false
+        )
+        if (action == SpenGestureEngine.Action.TOGGLE_MODE) {
+            triggerSpenModeSwitch()
+        }
+    }
+
     override fun onMotionEvent(event: MotionEvent) {
         val h = host ?: return
-        if (!h.isPassthrough || h.isGlassPad || stylusStandbyActive || !overlayWindowVisible) return
+        if (!h.isPassthrough || h.isGlassPad || stylusStandbyActive || !overlayWindowVisible || nativeSpenYieldActive || nativeSpenWindowActive) return
         val isStylus = event.isFromSource(InputDevice.SOURCE_STYLUS) ||
             event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_STYLUS ||
             event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_ERASER
         if (!isStylus) return
 
+        val profile = SpenGestureEngine.ModeSwitchGesture.fromId(InkSettings.getSpenSwitchGesture(this))
+        val nativeCoex = InkSettings.isNativeSpenCoexistenceEnabled(this)
+        val nowMs = SystemClock.uptimeMillis()
+        val barrelHeld = (event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+
         when (event.actionMasked) {
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                val act = spenGestureEngine.onHoverButtonState(barrelHeld, nowMs, profile, nativeCoex)
+                if (act != SpenGestureEngine.Action.NONE) {
+                    cancelPendingSingleHoverClick()
+                    handleSpenGestureAction(act)
+                } else if (spenGestureEngine.hasPendingSingleHoverClick() && pendingSingleHoverClickRunnable == null) {
+                    val r = Runnable {
+                        pendingSingleHoverClickRunnable = null
+                        val expired = spenGestureEngine.onPendingSingleHoverClickExpired(
+                            SystemClock.uptimeMillis(),
+                            InkSettings.isNativeSpenCoexistenceEnabled(this)
+                        )
+                        handleSpenGestureAction(expired)
+                    }
+                    pendingSingleHoverClickRunnable = r
+                    mainHandler.postDelayed(r, SpenGestureEngine.DOUBLE_CLICK_WINDOW_MS + 20L)
+                }
+            }
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT -> {
+                val act = spenGestureEngine.onHoverButtonState(barrelHeld, nowMs, profile, nativeCoex)
+                if (act != SpenGestureEngine.Action.NONE) {
+                    cancelPendingSingleHoverClick()
+                    handleSpenGestureAction(act)
+                } else if (spenGestureEngine.hasPendingSingleHoverClick() && pendingSingleHoverClickRunnable == null) {
+                    val r = Runnable {
+                        pendingSingleHoverClickRunnable = null
+                        val expired = spenGestureEngine.onPendingSingleHoverClickExpired(
+                            SystemClock.uptimeMillis(),
+                            InkSettings.isNativeSpenCoexistenceEnabled(this)
+                        )
+                        handleSpenGestureAction(expired)
+                    }
+                    pendingSingleHoverClickRunnable = r
+                    mainHandler.postDelayed(r, SpenGestureEngine.DOUBLE_CLICK_WINDOW_MS + 20L)
+                }
+                h.dispatchStylusHoverToOverlay(event)
+            }
             MotionEvent.ACTION_DOWN -> {
+                cancelPendingSingleHoverClick()
                 stylusYieldedToPeerOverlay = OverlayCoexistenceProtocol.isPointInsidePeerOverlay(this, event.rawX, event.rawY)
                 if (stylusYieldedToPeerOverlay) {
                     stylusCapturedOverlay = null
@@ -575,8 +732,15 @@ class InkAccessibilityService : AccessibilityService() {
                 }
                 val hitOverlay = h.findInteractiveOverlayAt(event.rawX, event.rawY)
                 stylusCapturedOverlay = hitOverlay
-                if (hitOverlay != null) h.dispatchStylusToOverlay(hitOverlay, event)
-                else h.canvasView.handleInkMotionEvent(event, localCoords = false)
+                if (hitOverlay != null) {
+                    suppressClickTapDot = false
+                    h.dispatchStylusToOverlay(hitOverlay, event)
+                } else {
+                    suppressClickTapDot = spenGestureEngine.onTipDown(event.rawX, event.rawY, barrelHeld, nowMs, profile)
+                    if (!suppressClickTapDot) {
+                        h.canvasView.handleInkMotionEvent(event, localCoords = false)
+                    }
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (stylusYieldedToPeerOverlay) {
@@ -588,17 +752,38 @@ class InkAccessibilityService : AccessibilityService() {
                     h.dispatchStylusToOverlay(captured, event)
                     stylusCapturedOverlay = null
                 } else {
-                    h.canvasView.handleInkMotionEvent(event, localCoords = false)
+                    val wasSuppressed = suppressClickTapDot
+                    suppressClickTapDot = false
+                    if (!wasSuppressed) {
+                        h.canvasView.handleInkMotionEvent(event, localCoords = false)
+                    }
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        val act = spenGestureEngine.onTipUp(
+                            x = event.rawX,
+                            y = event.rawY,
+                            density = resources.displayMetrics.density,
+                            barrelHeld = barrelHeld,
+                            nowMs = nowMs,
+                            profile = profile,
+                            nativeCoexistence = nativeCoex
+                        )
+                        handleSpenGestureAction(act)
+                    }
                 }
-            }
-            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT -> {
-                h.dispatchStylusHoverToOverlay(event)
             }
             else -> {
                 if (stylusYieldedToPeerOverlay) return
                 val captured = stylusCapturedOverlay
-                if (captured != null) h.dispatchStylusToOverlay(captured, event)
-                else h.canvasView.handleInkMotionEvent(event, localCoords = false)
+                if (captured != null) {
+                    h.dispatchStylusToOverlay(captured, event)
+                } else {
+                    if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                        spenGestureEngine.onTipMove(event.rawX, event.rawY)
+                    }
+                    if (!suppressClickTapDot) {
+                        h.canvasView.handleInkMotionEvent(event, localCoords = false)
+                    }
+                }
             }
         }
     }

@@ -36,6 +36,8 @@ object InkSettings {
     private const val KEY_DYNAMIC_INK_VARIATION = "pro_dynamic_ink_variation_v145"
     private const val KEY_AI_SHEET_X_FRAC = "ai_sheet_x_frac_v1451"
     private const val KEY_AI_SHEET_Y_FRAC = "ai_sheet_y_frac_v1451"
+    private const val KEY_SPEN_SWITCH_GESTURE = "spen_switch_gesture_v146"
+    private const val KEY_NATIVE_SPEN_COEXISTENCE = "native_spen_coexistence_v146"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -212,6 +214,22 @@ object InkSettings {
 
     fun setSpenButtonEraserEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_SPEN_BTN_ERASER, enabled).apply()
+    }
+
+    fun getSpenSwitchGesture(context: Context): com.dualplane.inkglass.overlay.SpenGestureEngine.ModeSwitchGesture =
+        com.dualplane.inkglass.overlay.SpenGestureEngine.ModeSwitchGesture.fromId(
+            prefs(context).getString(KEY_SPEN_SWITCH_GESTURE, "HOVER_DOUBLE_CLICK")
+        )
+
+    fun setSpenSwitchGesture(context: Context, gesture: com.dualplane.inkglass.overlay.SpenGestureEngine.ModeSwitchGesture) {
+        prefs(context).edit().putString(KEY_SPEN_SWITCH_GESTURE, gesture.id).apply()
+    }
+
+    fun isNativeSpenCoexistenceEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NATIVE_SPEN_COEXISTENCE, true)
+
+    fun setNativeSpenCoexistenceEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NATIVE_SPEN_COEXISTENCE, enabled).apply()
     }
 
     private fun parseColorList(raw: String?): MutableList<Int> {

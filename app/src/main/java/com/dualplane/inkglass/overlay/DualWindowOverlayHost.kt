@@ -495,6 +495,16 @@ class DualWindowOverlayHost(
 
         canvasParams = buildCanvasParams(glassPad = startInGlassPad, passthrough = false)
         toolbarView = buildToolbar()
+        toolbarView.setOnGenericMotionListener { _, ev ->
+            if (spenStandby && stylusSplitCapable && !isGlassPad &&
+                (ev.isFromSource(android.view.InputDevice.SOURCE_STYLUS) ||
+                    ev.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS)
+            ) {
+                val barrelHeld = (ev.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+                InkAccessibilityService.instance?.onToolbarStandbyHoverButton(barrelHeld)
+            }
+            false
+        }
         toolbarParams = buildToolbarParams()
 
         canvasView.onStrokeStateChanged = { drawing ->
@@ -710,6 +720,11 @@ class DualWindowOverlayHost(
         wm.updateViewLayout(canvasContainer, canvasParams)
         syncModePill()
         onPassthroughModeChanged?.invoke(isPassthrough, isGlassPad)
+    }
+
+    fun showNativeSpenYieldBanner(seconds: Float) {
+        val secLabel = if (seconds == seconds.toInt().toFloat()) "${seconds.toInt()}s" else String.format("%.1fs", seconds)
+        showStatusBanner("Native S Pen Ready ($secLabel)", "Click S Pen for Air Command / Quick Note", durationMs = 2200L)
     }
 
     fun setStylusStandby(standby: Boolean) {
