@@ -74,7 +74,7 @@ object ScribbleEraserDetector {
             if (hasPrevDir) {
                 val dot = prevUx * ux + prevUy * uy
                 if (dot < -0.68f) {
-                    val curCoord = if (horizontalDominant) points[i].x else points[i].y
+                    val curCoord = if (horizontalDominant) lastAnchorX else lastAnchorY
                     legSpans.add(min(legStartCoord, curCoord) to max(legStartCoord, curCoord))
                     legStartCoord = curCoord
                     reversals++
