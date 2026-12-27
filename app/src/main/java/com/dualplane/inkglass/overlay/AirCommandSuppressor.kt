@@ -136,11 +136,6 @@ object AirCommandSuppressor {
                 val prev = InkSettings.getSavedAirCommandPrev(appCtx)
                 if (prev < 0) return@synchronized
                 val current = backend.readInt(appCtx)
-                if (current == prev) {
-                    InkSettings.clearSavedAirCommandPrev(appCtx)
-                    Log.i(TAG, "already_restored $SETTING_KEY=$prev")
-                    return@synchronized
-                }
                 val method = writeValue(appCtx, prev)
                 if (method != "failed") {
                     InkSettings.clearSavedAirCommandPrev(appCtx)
@@ -163,8 +158,7 @@ object AirCommandSuppressor {
     private fun writeValue(context: Context, value: Int): String {
         if (backend.writeNative(context, value)) return "native"
         if (backend.writeViaShizuku(value)) {
-            val verified = backend.readInt(context)
-            if (verified == value || verified < 0) return "shizuku"
+            return "shizuku"
         }
         return "failed"
     }
