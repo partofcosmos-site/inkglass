@@ -34,6 +34,8 @@ object InkSettings {
     private const val KEY_RECENT_COLORS = "pro_recent_colors_v145"
     private const val KEY_PINNED_COLORS = "pro_pinned_colors_v145"
     private const val KEY_DYNAMIC_INK_VARIATION = "pro_dynamic_ink_variation_v145"
+    private const val KEY_AI_SHEET_X_FRAC = "ai_sheet_x_frac_v1451"
+    private const val KEY_AI_SHEET_Y_FRAC = "ai_sheet_y_frac_v1451"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -265,6 +267,24 @@ object InkSettings {
 
     fun setDynamicInkVariationEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_DYNAMIC_INK_VARIATION, enabled).apply()
+    }
+
+
+    fun hasSavedAiSheetPosition(context: Context): Boolean =
+        prefs(context).getFloat(KEY_AI_SHEET_X_FRAC, -1f) >= 0f &&
+            prefs(context).getFloat(KEY_AI_SHEET_Y_FRAC, -1f) >= 0f
+
+    fun getAiSheetXFrac(context: Context): Float =
+        prefs(context).getFloat(KEY_AI_SHEET_X_FRAC, -1f)
+
+    fun getAiSheetYFrac(context: Context): Float =
+        prefs(context).getFloat(KEY_AI_SHEET_Y_FRAC, -1f)
+
+    fun saveAiSheetPosition(context: Context, xFrac: Float, yFrac: Float) {
+        prefs(context).edit()
+            .putFloat(KEY_AI_SHEET_X_FRAC, xFrac.coerceIn(0f, 1f))
+            .putFloat(KEY_AI_SHEET_Y_FRAC, yFrac.coerceIn(0f, 1f))
+            .apply()
     }
 
     fun hasAiConfigured(context: Context): Boolean =

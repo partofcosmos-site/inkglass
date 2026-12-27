@@ -12,7 +12,7 @@ import java.util.concurrent.Executors
 
 /**
  * Zero-flicker Android Share target ("Beam to InkGlass") for instant cross-device photo/screenshot
- * sharing. Compresses and pushes the shared image over InkBeam v1 without interrupting foreground
+ * sharing. Compresses and pushes the shared image over InkBeam v2 without interrupting foreground
  * video playback or switching apps.
  */
 class InkGlassBeamActivity : Activity() {
@@ -53,12 +53,12 @@ class InkGlassBeamActivity : Activity() {
         val kb = (bytes.size + 512) / 1024
         val mainHandler = Handler(Looper.getMainLooper())
         io.execute {
-            val meta = InkBeamClient.pushBytes(appCtx, bytes)
+            val res = InkBeamClient.pushBytesDetailed(appCtx, bytes)
             mainHandler.post {
-                val msg = if (meta != null) {
-                    "\u26A1 Beamed to InkGlass (${kb} KB)"
+                val msg = if (res.ok) {
+                    "\u26A1 Beamed via ${res.transportLabel} (${kb} KB)"
                 } else {
-                    "InkBeam: Relay offline — check LAN / Tailscale"
+                    "InkBeam Error: ${res.errorReason}"
                 }
                 Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
             }

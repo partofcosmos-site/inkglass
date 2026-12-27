@@ -45,6 +45,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * InkGlass v10.0.0 - Flagship Zero-Stuck AI Studio (KaTeX WebView + 5 Modes + Smart Follow-Ups).
@@ -61,7 +62,10 @@ class AiResultSheetView(
     private val onClose: () -> Unit,
     private val onRecapture: (((Bitmap) -> Unit) -> Unit)? = null,
     private val onStateChange: ((SheetState) -> Unit)? = null,
-    private val onDragBy: ((dx: Int, dy: Int) -> Unit)? = null
+    private val onDragBy: ((dx: Int, dy: Int) -> Unit)? = null,
+    private val onDragStart: (() -> Pair<Int, Int>)? = null,
+    private val onDragMove: ((startX: Int, startY: Int, totalDx: Int, totalDy: Int) -> Unit)? = null,
+    private val onDragEnd: (() -> Unit)? = null
 ) : FrameLayout(context) {
 
     enum class SheetState { FULL, PINNED, MINIMIZED }
@@ -165,7 +169,116 @@ class AiResultSheetView(
     private val followRow: LinearLayout
     private val followUpInput: EditText
     private val footerRow: LinearLayout
+    private lateinit var footerScroll: HorizontalScrollView
     private val ttsBtn: TextView
+
+    private inner class DraggableAiPanelContainer(ctx: Context) : LinearLayout(ctx) {
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var startWinX = 0
+        private var startWinY = 0
+        private var lastRawX = 0f
+        private var lastRawY = 0f
+        private var dragging = false
+        private val dragSlopPx = 6f * dp
+
+        private fun isInside(v: View?, rawX: Float, rawY: Float): Boolean {
+            if (v == null || v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
+            val loc = IntArray(2)
+            v.getLocationOnScreen(loc)
+            return rawX >= loc[0] && rawX <= loc[0] + v.width &&
+                rawY >= loc[1] && rawY <= loc[1] + v.height
+        }
+
+        private fun isTouchInScrollOrInteractiveChild(rawX: Float, rawY: Float): Boolean {
+            val excluded = listOfNotNull(
+                bodyHost,
+                followRow,
+                modeScroll,
+                quickFollowScroll,
+                if (::footerScroll.isInitialized) footerScroll else null,
+                if (::aiPickerDrawer.isInitialized) aiPickerDrawer else null,
+                brainBtn,
+                recheckBtn,
+                pinBtn,
+                minBtn,
+                closeBtn
+            )
+            return excluded.any { isInside(it, rawX, rawY) }
+        }
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    lastRawX = ev.rawX
+                    lastRawY = ev.rawY
+                    val pos = onDragStart?.invoke()
+                    if (pos != null) {
+                        startWinX = pos.first
+                        startWinY = pos.second
+                    }
+                    dragging = false
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (isTouchInScrollOrInteractiveChild(downRawX, downRawY)) return false
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (hypot(dx.toDouble(), dy.toDouble()) > dragSlopPx) {
+                        dragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        return true
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    return false
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    lastRawX = ev.rawX
+                    lastRawY = ev.rawY
+                    val pos = onDragStart?.invoke()
+                    if (pos != null) {
+                        startWinX = pos.first
+                        startWinY = pos.second
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val moveCb = onDragMove
+                    if (moveCb != null) {
+                        moveCb.invoke(startWinX, startWinY, (ev.rawX - downRawX).toInt(), (ev.rawY - downRawY).toInt())
+                    } else {
+                        val dx = (ev.rawX - lastRawX).toInt()
+                        val dy = (ev.rawY - lastRawY).toInt()
+                        if (dx != 0 || dy != 0) {
+                            onDragBy?.invoke(dx, dy)
+                            lastRawX += dx
+                            lastRawY += dy
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) onDragEnd?.invoke()
+                    dragging = false
+                    return true
+                }
+            }
+            return super.onTouchEvent(ev)
+        }
+    }
     private val modeChips = LinkedHashMap<String, TextView>()
 
     private var activeModeId = modes.first().id
@@ -209,8 +322,8 @@ class AiResultSheetView(
         }
         addView(orbView)
 
-        // === 2. MAIN STUDIO / PINNED PANEL ===
-        panelContainer = LinearLayout(context).apply {
+        // === 2. MAIN STUDIO / PINNED PANEL (S Pen + Finger draggable) ===
+        panelContainer = DraggableAiPanelContainer(context).apply {
             orientation = LinearLayout.VERTICAL
             background = ObsidianGlass.surface(
                 dp = dp,
@@ -246,7 +359,7 @@ class AiResultSheetView(
         }
 
         titleLabel = TextView(context).apply {
-            text = "InkGlass AI"
+            text = "\u22EE\u22EE InkGlass AI"
             textSize = 13.5f
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -705,7 +818,7 @@ class AiResultSheetView(
                 footerRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
             }
         }
-        val footerScroll = HorizontalScrollView(context).apply {
+        footerScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = LinearLayout.LayoutParams(
@@ -896,75 +1009,61 @@ class AiResultSheetView(
         return super.dispatchKeyEvent(event)
     }
 
-    private fun attachGrabPillTouch(v: View) {
+    private fun attachGrabPillTouch(v: View) = attachDraggableHeaderTouch(v)
+
+    /**
+     * Absolute-delta drag listener that works identically for 240Hz S Pen (TOOL_TYPE_STYLUS)
+     * and finger (TOOL_TYPE_FINGER) without sub-pixel truncation or accidental dismiss traps.
+     */
+    private fun attachDraggableHeaderTouch(v: View) {
+        var downX = 0f
         var downY = 0f
+        var startWinX = 0
+        var startWinY = 0
         var lastX = 0f
         var lastY = 0f
-        var totalDy = 0f
         var dragging = false
+        val slopPx = 5f * dp
         v.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
                     downY = ev.rawY
                     lastX = ev.rawX
                     lastY = ev.rawY
-                    totalDy = 0f
+                    val pos = onDragStart?.invoke()
+                    if (pos != null) {
+                        startWinX = pos.first
+                        startWinY = pos.second
+                    }
                     dragging = false
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (ev.rawX - lastX).toInt()
-                    val dy = (ev.rawY - lastY).toInt()
-                    totalDy = ev.rawY - downY
-                    if (dragging || abs(dx) > (4 * dp) || abs(dy) > (4 * dp)) {
+                    val totalDx = ev.rawX - downX
+                    val totalDy = ev.rawY - downY
+                    if (!dragging && hypot(totalDx.toDouble(), totalDy.toDouble()) > slopPx) {
                         dragging = true
-                        onDragBy?.invoke(dx, dy)
-                        lastX = ev.rawX
-                        lastY = ev.rawY
                     }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (totalDy > (72 * dp)) {
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        dismissSelf()
-                    }
-                    dragging = false
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    dragging = false
-                    true
-                }
-                else -> false
-            }
-        }
-    }
-
-    private fun attachDraggableHeaderTouch(v: View) {
-        var lastX = 0f
-        var lastY = 0f
-        var dragging = false
-        v.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    lastX = ev.rawX
-                    lastY = ev.rawY
-                    dragging = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (ev.rawX - lastX).toInt()
-                    val dy = (ev.rawY - lastY).toInt()
-                    if (dragging || abs(dx) > (4 * dp) || abs(dy) > (4 * dp)) {
-                        dragging = true
-                        onDragBy?.invoke(dx, dy)
-                        lastX = ev.rawX
-                        lastY = ev.rawY
+                    if (dragging) {
+                        val moveCb = onDragMove
+                        if (moveCb != null) {
+                            moveCb.invoke(startWinX, startWinY, totalDx.toInt(), totalDy.toInt())
+                        } else {
+                            val dx = (ev.rawX - lastX).toInt()
+                            val dy = (ev.rawY - lastY).toInt()
+                            if (dx != 0 || dy != 0) {
+                                onDragBy?.invoke(dx, dy)
+                                lastX += dx
+                                lastY += dy
+                            }
+                        }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) onDragEnd?.invoke()
                     dragging = false
                     true
                 }
@@ -976,10 +1075,13 @@ class AiResultSheetView(
     private fun attachDraggableOrbTouch(v: View) {
         var downX = 0f
         var downY = 0f
+        var startWinX = 0
+        var startWinY = 0
         var lastX = 0f
         var lastY = 0f
         var moved = false
         var longPressTriggered = false
+        val slopPx = 6f * dp
         val longPressRunnable = Runnable {
             if (!moved && sheetState == SheetState.MINIMIZED) {
                 longPressTriggered = true
@@ -995,28 +1097,44 @@ class AiResultSheetView(
                     downY = ev.rawY
                     lastX = ev.rawX
                     lastY = ev.rawY
+                    val pos = onDragStart?.invoke()
+                    if (pos != null) {
+                        startWinX = pos.first
+                        startWinY = pos.second
+                    }
                     moved = false
                     longPressTriggered = false
                     v.postDelayed(longPressRunnable, 420L)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (ev.rawX - lastX).toInt()
-                    val dy = (ev.rawY - lastY).toInt()
-                    if (moved || abs(ev.rawX - downX) > (6 * dp) || abs(ev.rawY - downY) > (6 * dp)) {
-                        if (!moved) {
-                            moved = true
-                            v.removeCallbacks(longPressRunnable)
+                    val totalDx = ev.rawX - downX
+                    val totalDy = ev.rawY - downY
+                    if (!moved && hypot(totalDx.toDouble(), totalDy.toDouble()) > slopPx) {
+                        moved = true
+                        v.removeCallbacks(longPressRunnable)
+                    }
+                    if (moved) {
+                        val moveCb = onDragMove
+                        if (moveCb != null) {
+                            moveCb.invoke(startWinX, startWinY, totalDx.toInt(), totalDy.toInt())
+                        } else {
+                            val dx = (ev.rawX - lastX).toInt()
+                            val dy = (ev.rawY - lastY).toInt()
+                            if (dx != 0 || dy != 0) {
+                                onDragBy?.invoke(dx, dy)
+                                lastX += dx
+                                lastY += dy
+                            }
                         }
-                        onDragBy?.invoke(dx, dy)
-                        lastX = ev.rawX
-                        lastY = ev.rawY
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(longPressRunnable)
-                    if (!moved && !longPressTriggered) {
+                    if (moved) {
+                        onDragEnd?.invoke()
+                    } else if (!longPressTriggered) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         setState(SheetState.FULL)
                     }
@@ -1046,7 +1164,7 @@ class AiResultSheetView(
                 panelContainer.visibility = View.VISIBLE
                 alpha = 0.94f
                 pinBtn.text = "Full"
-                titleLabel.text = "Pinned"
+                titleLabel.text = "\u22EE\u22EE Pinned"
                 brainBtn.visibility = View.GONE
                 statusLabel.visibility = View.GONE
                 modeScroll.visibility = View.GONE
@@ -1063,7 +1181,7 @@ class AiResultSheetView(
                 panelContainer.visibility = View.VISIBLE
                 alpha = 1.0f
                 pinBtn.text = "Pin"
-                titleLabel.text = "InkGlass AI"
+                titleLabel.text = "\u22EE\u22EE InkGlass AI"
                 brainBtn.visibility = View.VISIBLE
                 statusLabel.visibility = View.VISIBLE
                 modeScroll.visibility = View.VISIBLE
