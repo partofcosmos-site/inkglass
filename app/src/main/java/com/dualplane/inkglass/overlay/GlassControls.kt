@@ -82,7 +82,8 @@ class ScrollDrawPillView(context: Context) : View(context) {
     enum class Mode(val label: String, val color: Int) {
         DRAW("Draw", ObsidianGlass.SEMANTIC_EMERALD),
         SCROLL("Scroll", ObsidianGlass.SEMANTIC_AMBER),
-        SPEN_SPLIT("S Pen", ObsidianGlass.ACCENT_ICE)
+        SPEN_SPLIT("S Pen", ObsidianGlass.ACCENT_ICE),
+        STANDBY("Standby", ObsidianGlass.SEMANTIC_AMBER)
     }
 
     var mode: Mode = Mode.DRAW

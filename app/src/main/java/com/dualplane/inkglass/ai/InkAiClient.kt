@@ -24,9 +24,8 @@ import kotlin.math.roundToInt
  * Stateless HTTP/2 + SSE Circle-to-Solve AI client (Zero WebSockets, Zero SDK bloat).
  *
  * v12.4.0 Architecture:
- * - Multi-hop live OmniRoute gateway cascade (eliminates Tailscale Funnel :8443 timeouts):
- *   cached-working -> 127.0.0.1:20128 (ADB reverse) -> 192.168.0.7:20128 (LAN)
- *   -> 100.83.134.51:20128 (Tailscale IP) -> Personal Funnel URL
+ * - Direct Google AI Studio SSE first (using user-configured API key), with optional
+ *   local loopback (127.0.0.1:20128) / custom worker / custom gateway fallback.
  * - Selectable 7-model AI Brain roster (G4 Neon default, G4 Hydro, G4 Carbon, Best Vision,
  *   Best Code, Pro Reason, and Direct API for PC-off 5G use).
  * - Emergency Direct Google AI Studio fallback when OmniRoute is unreachable.
@@ -55,8 +54,9 @@ object InkAiClient {
                 "openrouter/google/gemini-4-neon"
             ),
             fallbackModels = listOf(
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash",
                 "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite",
                 "gemini-3-flash-preview"
             )
         ),
@@ -71,9 +71,9 @@ object InkAiClient {
                 "openrouter/google/gemini-4-hydrogen"
             ),
             fallbackModels = listOf(
+                "gemini-2.5-flash",
                 "gemini-3-flash-preview",
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite"
+                "gemini-2.5-flash-lite"
             )
         ),
         DEEP(
@@ -87,9 +87,9 @@ object InkAiClient {
                 "openrouter/google/gemini-4-neon"
             ),
             fallbackModels = listOf(
-                "gemini-3-flash-preview",
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite"
+                "gemini-2.5-pro",
+                "gemini-2.5-flash",
+                "gemini-3-flash-preview"
             )
         ),
         RESEARCH(
@@ -100,9 +100,9 @@ object InkAiClient {
             maxOutputTokens = 8192,
             gatewayModels = emptyList(),
             fallbackModels = listOf(
+                "gemini-2.5-flash",
                 "gemini-3-flash-preview",
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite"
+                "gemini-2.5-flash-lite"
             ),
             directOnly = true,
             useGoogleSearch = true
@@ -124,9 +124,7 @@ object InkAiClient {
     }
 
     private val LOCAL_OMNIROUTE_CANDIDATES = listOf(
-        "http://127.0.0.1:20128/v1/chat/completions",
-        "http://192.168.0.7:20128/v1/chat/completions",
-        "http://100.83.134.51:20128/v1/chat/completions"
+        "http://127.0.0.1:20128/v1/chat/completions"
     )
 
     @Volatile

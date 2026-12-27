@@ -54,6 +54,8 @@ class DualWindowOverlayHost(
     private val onCompositeScreenshotRequest: (() -> Unit)?,
     private val onPassthroughModeChanged: ((passthrough: Boolean, glassPad: Boolean) -> Unit)?,
     private val onCloseRequested: () -> Unit,
+    private val onStylusStandbyChanged: ((Boolean) -> Unit)? = null,
+    private val onWindowVisibilityChangedCallback: ((Boolean) -> Unit)? = null,
     private val onAiCaptureRequest: ((onCaptured: (Bitmap) -> Unit) -> Unit)? = null,
     private val onTwoFingerScrollRequest: ((x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) -> Unit)? = null,
     private val targetDisplayId: Int = -1
@@ -125,6 +127,11 @@ class DualWindowOverlayHost(
     private var sensitiveYieldActive = false
     var isPassthrough = false
         private set
+    var spenStandby = false
+        private set
+    private var zoomTargetBoxView: ZoomTargetBoxView? = null
+    private var zoomTargetParams: WindowManager.LayoutParams? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
     private var passthroughBeforeHide: Boolean? = null
     var isGlassPad = false
         private set
@@ -443,7 +450,14 @@ class DualWindowOverlayHost(
         glassMoveHandle = buildGlassMoveHandle()
         glassResizeHandle = buildGlassResizeHandle()
 
-        canvasContainer = FrameLayout(uiContext).apply {
+        canvasContainer = object : FrameLayout(uiContext) {
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                super.onWindowVisibilityChanged(visibility)
+                if (isAttached) {
+                    onWindowVisibilityChangedCallback?.invoke(visibility == View.VISIBLE)
+                }
+            }
+        }.apply {
             addView(
                 canvasView,
                 FrameLayout.LayoutParams(
@@ -519,6 +533,7 @@ class DualWindowOverlayHost(
         wm.addView(canvasContainer, canvasParams)
         wm.addView(toolbarView, toolbarParams)
         isAttached = true
+        registerDisplayTeardownGuard()
         syncToolStates()
         syncModePill()
         syncPageBar()
@@ -528,8 +543,40 @@ class DualWindowOverlayHost(
         handler.postDelayed(beamPollRunnable, 1200L)
     }
 
+    private fun registerDisplayTeardownGuard() {
+        if (displayListener != null) return
+        val dm = uiContext.getSystemService(DisplayManager::class.java) ?: return
+        val watchedId = if (targetDisplayId >= 0) targetDisplayId else (uiContext.display?.displayId ?: 0)
+        if (watchedId <= 0) return
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) {
+                if (displayId == watchedId) {
+                    handler.post {
+                        detach()
+                        onCloseRequested()
+                    }
+                }
+            }
+        }
+        runCatching {
+            dm.registerDisplayListener(listener, handler)
+            displayListener = listener
+        }
+    }
+
+    private fun unregisterDisplayTeardownGuard() {
+        val listener = displayListener ?: return
+        displayListener = null
+        runCatching {
+            uiContext.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(listener)
+        }
+    }
+
     fun detach() {
         if (!isAttached) return
+        unregisterDisplayTeardownGuard()
         aiCaptureInFlight = false
         handler.removeCallbacks(beamPollRunnable)
         saveCurrentPageToMemory()
@@ -578,8 +625,46 @@ class DualWindowOverlayHost(
         onPassthroughModeChanged?.invoke(isPassthrough, isGlassPad)
     }
 
+    fun setStylusStandby(standby: Boolean) {
+        if (!isAttached || !stylusSplitCapable || isGlassPad) return
+        spenStandby = standby
+        if (!isPassthrough) {
+            setCanvasTouchable(false)
+        } else {
+            syncModePill()
+        }
+        onStylusStandbyChanged?.invoke(spenStandby)
+    }
+
+    fun togglePrimaryMode() {
+        if (stylusSplitCapable && !isGlassPad) {
+            // Tablet 2-Mode: S Pen (S Pen draws, bare hand touches/scrolls) <-> Standby (everything passes through)
+            if (spenStandby && canvasView.inkHidden) {
+                passthroughBeforeHide = null
+                setInkHidden(false)
+            }
+            setStylusStandby(!spenStandby)
+            if (spenStandby) {
+                showStatusBanner("Mode: Standby", "S Pen & finger pass through to apps", durationMs = 1400L)
+            } else {
+                showStatusBanner("Mode: S Pen", "S Pen draws • Bare hand scrolls & taps", durationMs = 1400L)
+            }
+        } else {
+            val switchingToDraw = isPassthrough
+            if (switchingToDraw && canvasView.inkHidden) {
+                passthroughBeforeHide = null
+                setInkHidden(false)
+            }
+            setCanvasTouchable(switchingToDraw)
+            val title = if (isPassthrough) "Mode: ${modePill.mode.label}" else "Mode: DRAW"
+            val sub = if (!isPassthrough) "2-finger drag scrolls • Edge flick inward = Eraser" else "Tap pill or flick edge to Draw"
+            showStatusBanner(title, sub, durationMs = 1400L)
+        }
+    }
+
     private fun syncModePill() {
         modePill.mode = when {
+            stylusSplitCapable && !isGlassPad && spenStandby -> ScrollDrawPillView.Mode.STANDBY
             isPassthrough && stylusSplitCapable && !isGlassPad -> ScrollDrawPillView.Mode.SPEN_SPLIT
             isPassthrough -> ScrollDrawPillView.Mode.SCROLL
             else -> ScrollDrawPillView.Mode.DRAW
@@ -632,19 +717,7 @@ class DualWindowOverlayHost(
     }
 
     fun toggleModeFromEdgePeek() {
-        val switchingToDraw = isPassthrough
-        if (switchingToDraw && canvasView.inkHidden) {
-            passthroughBeforeHide = null
-            setInkHidden(false)
-        }
-        setCanvasTouchable(switchingToDraw)
-        val title = if (isPassthrough) "Mode: ${modePill.mode.label}" else "Mode: DRAW"
-        val sub = when {
-            !isPassthrough -> "2-finger drag scrolls • Edge flick inward = Eraser"
-            stylusSplitCapable && !isGlassPad -> "S Pen draws • Finger scrolls"
-            else -> "Flick edge down or tap handle to Draw"
-        }
-        showStatusBanner(title, sub, durationMs = 1500L)
+        togglePrimaryMode()
     }
 
     fun currentToolbarX(): Int = if (::toolbarParams.isInitialized) toolbarParams.x else 0
@@ -1557,7 +1630,7 @@ class DualWindowOverlayHost(
             ).apply {
                 marginEnd = (2 * dp).toInt()
             }
-            setOnClickListener { setCanvasTouchable(isPassthrough) }
+            setOnClickListener { togglePrimaryMode() }
         }
         row1Content.addView(modePill)
 
@@ -2463,16 +2536,56 @@ class DualWindowOverlayHost(
             hideZoomBox()
             return
         }
-        if (isPassthrough) setCanvasTouchable(true)
+        if (stylusSplitCapable && !isGlassPad && spenStandby) {
+            setStylusStandby(false)
+        } else if (!stylusSplitCapable && isPassthrough) {
+            setCanvasTouchable(true)
+        }
         if (canvasView.inkHidden) setInkHidden(false)
+        val b = wm.currentWindowMetrics.bounds
+        var targetBoxRef: ZoomTargetBoxView? = null
+        var targetLpRef: WindowManager.LayoutParams? = null
         val zb = ZoomBoxStripView(
             context = uiContext,
             canvasView = canvasView,
-            onTargetChanged = { rect -> canvasView.zoomTargetRect = rect },
+            onTargetChanged = { rect ->
+                canvasView.zoomTargetRect = rect
+                val tb = targetBoxRef
+                val tlp = targetLpRef
+                if (rect != null && tb != null && tlp != null) {
+                    tlp.x = rect.left.roundToInt()
+                    tlp.y = rect.top.roundToInt()
+                    tlp.width = rect.width().roundToInt().coerceAtLeast((80 * dp).roundToInt())
+                    tlp.height = rect.height().roundToInt().coerceAtLeast((36 * dp).roundToInt())
+                    runCatching { wm.updateViewLayout(tb, tlp) }
+                }
+            },
             onClose = { hideZoomBox() }
         )
-        val b = wm.currentWindowMetrics.bounds
         zb.initializeForCanvas(b.width(), b.height())
+
+        val tb = ZoomTargetBoxView(
+            context = uiContext,
+            getBounds = { zb.targetRect },
+            getMaxCanvas = { Pair(b.width().toFloat(), b.height().toFloat()) },
+            onRectMovedOrResized = { newRect -> zb.setTargetRectFromUser(newRect) }
+        )
+        val tlp = WindowManager.LayoutParams(
+            zb.targetRect.width().roundToInt().coerceAtLeast((80 * dp).roundToInt()),
+            zb.targetRect.height().roundToInt().coerceAtLeast((36 * dp).roundToInt()),
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = zb.targetRect.left.roundToInt()
+            y = zb.targetRect.top.roundToInt()
+        }
+        targetBoxRef = tb
+        targetLpRef = tlp
+
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -2485,13 +2598,22 @@ class DualWindowOverlayHost(
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         }
         runCatching {
+            wm.addView(tb, tlp)
+            zoomTargetBoxView = tb
+            zoomTargetParams = tlp
             wm.addView(zb, lp)
             zoomBoxView = zb
+            showStatusBanner("Zoom Box Ready", "Drag blue box anywhere to choose where to write", durationMs = 1800L)
         }
     }
 
     fun hideZoomBox() {
         canvasView.zoomTargetRect = null
+        zoomTargetBoxView?.let { v ->
+            runCatching { wm.removeViewImmediate(v) }
+            zoomTargetBoxView = null
+            zoomTargetParams = null
+        }
         zoomBoxView?.let { v ->
             runCatching { wm.removeViewImmediate(v) }
             zoomBoxView = null

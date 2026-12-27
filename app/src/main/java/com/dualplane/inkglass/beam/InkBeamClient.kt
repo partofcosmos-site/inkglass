@@ -20,8 +20,7 @@ import java.net.URL
  *   1. Custom configured Beam URL (if set in InkSettings)
  *   2. Cached last-working base URL
  *   3. http://127.0.0.1:18802 (ADB reverse tunnel, <25ms)
- *   4. http://192.168.0.7:18802 (Local Wi-Fi LAN, <40ms)
- *   5. http://100.83.134.51:18802 (Tailscale mesh, works anywhere on 5G)
+ *   4. Any user-configured LAN / Tailscale relay URL in InkSettings
  */
 object InkBeamClient {
 
@@ -34,9 +33,7 @@ object InkBeamClient {
     )
 
     private val DEFAULT_BASES = listOf(
-        "http://127.0.0.1:18802",
-        "http://192.168.0.7:18802",
-        "http://100.83.134.51:18802"
+        "http://127.0.0.1:18802"
     )
 
     @Volatile

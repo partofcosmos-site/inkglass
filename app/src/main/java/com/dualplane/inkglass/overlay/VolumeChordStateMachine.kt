@@ -69,7 +69,8 @@ class VolumeChordStateMachine(
         repeatCount: Int,
         overlayVisible: Boolean,
         isActivelyTouchingCanvas: Boolean,
-        ctsHoldEnabled: Boolean
+        ctsHoldEnabled: Boolean,
+        allowVolDownEraser: Boolean = true
     ): Boolean {
         if (keyCode != KEY_VOL_UP && keyCode != KEY_VOL_DOWN) return false
 
@@ -96,7 +97,7 @@ class VolumeChordStateMachine(
             return true
         }
         if (repeatCount > 0) {
-            if (keyCode == KEY_VOL_DOWN && overlayVisible) {
+            if (keyCode == KEY_VOL_DOWN && overlayVisible && allowVolDownEraser) {
                 cancelReplayInternal()
                 engageEraserInternal()
                 return true
@@ -151,7 +152,7 @@ class VolumeChordStateMachine(
 
         // Phone-first Barrel Button Eraser: while overlay is visible, holding Vol Down switches to Eraser.
         // Arm delay (210ms) > chordWindowMs (180ms) so Vol Down + Vol Up to close InkGlass never races with eraser.
-        if (keyCode == KEY_VOL_DOWN && overlayVisible) {
+        if (keyCode == KEY_VOL_DOWN && overlayVisible && allowVolDownEraser) {
             if (isActivelyTouchingCanvas) {
                 engageEraserInternal()
             } else {

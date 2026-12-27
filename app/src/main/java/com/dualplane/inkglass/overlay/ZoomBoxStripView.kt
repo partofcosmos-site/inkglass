@@ -44,6 +44,7 @@ class ZoomBoxStripView(
     private var zoomIdx = 1 // default 3.0x
     private var zoomFactor: Float = zoomLevels[zoomIdx]
     private var fineNibMode: Boolean = true // crisp fine nib by default for dense STEM writing
+    private var autoAdvanceEnabled: Boolean = true
 
     val targetRect = RectF(48f, 220f, 360f, 340f)
     private var leftMarginX = 48f
@@ -53,6 +54,7 @@ class ZoomBoxStripView(
 
     private val zoomCycleBtn: TextView
     private val fineBtn: TextView
+    private val autoBtn: TextView
     private val writeSurface: MagnifierWriteSurface
 
     init {
@@ -106,6 +108,23 @@ class ZoomBoxStripView(
         refreshFineBtnStyle()
         header.addView(fineBtn)
 
+        autoBtn = TextView(context).apply {
+            textSize = 11f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = (5 * dp).toInt()
+            }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                autoAdvanceEnabled = !autoAdvanceEnabled
+                if (!autoAdvanceEnabled) cancelPendingAdvance()
+                refreshAutoBtnStyle()
+            }
+        }
+        refreshAutoBtnStyle()
+        header.addView(autoBtn)
+
         // Spacer pushes nav + close controls to the right cleanly
         header.addView(View(context).apply {
             layoutParams = LayoutParams(0, 1, 1f)
@@ -158,6 +177,27 @@ class ZoomBoxStripView(
             setColor(if (fineNibMode) 0xFF34D399.toInt() else 0x24FFFFFF)
             cornerRadius = 8 * dp
         }
+    }
+
+    private fun refreshAutoBtnStyle() {
+        autoBtn.text = if (autoAdvanceEnabled) "Auto ON" else "Auto OFF"
+        autoBtn.setTextColor(if (autoAdvanceEnabled) 0xFF0B1220.toInt() else 0xFFCBD5E1.toInt())
+        autoBtn.background = GradientDrawable().apply {
+            setColor(if (autoAdvanceEnabled) 0xFF38BDF8.toInt() else 0x24FFFFFF)
+            cornerRadius = 8 * dp
+        }
+    }
+
+    fun setTargetRectFromUser(rect: RectF) {
+        cancelPendingAdvance()
+        targetRect.set(rect)
+        leftMarginX = rect.left.coerceAtLeast(12f)
+        if (lastCanvasW > 0 && rect.width() > 40f) {
+            val stripW = (lastCanvasW * 0.92f).coerceAtLeast(300f)
+            zoomFactor = (stripW / rect.width()).coerceIn(1.4f, 5.0f)
+            zoomCycleBtn.text = "ZOOM ${"%.1f".format(zoomFactor)}×"
+        }
+        notifyTarget()
     }
 
     private fun cycleZoomLevel() {
@@ -378,7 +418,7 @@ class ZoomBoxStripView(
                         activePoints.clear()
                         activePath.reset()
                         invalidate()
-                        if (shouldAdvance) {
+                        if (shouldAdvance && autoAdvanceEnabled) {
                             scheduleAutoAdvance()
                         }
                     } else {
@@ -399,5 +439,95 @@ class ZoomBoxStripView(
             val cy = targetRect.top + ny * targetRect.height()
             return StrokePoint(cx, cy, pressure.coerceIn(0.25f, 1.0f), timeMs * 1_000_000L)
         }
+    }
+}
+
+
+/**
+ * Samsung Notes-style draggable & bottom-right corner-resizable Target Frame overlay.
+ */
+class ZoomTargetBoxView(
+    context: Context,
+    private val getBounds: () -> RectF,
+    private val getMaxCanvas: () -> Pair<Float, Float>,
+    private val onRectMovedOrResized: (RectF) -> Unit
+) : View(context) {
+
+    private val dp = context.resources.displayMetrics.density
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x1638BDF8
+        style = Paint.Style.FILL
+    }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xDD38BDF8.toInt()
+        strokeWidth = 2f * dp
+        style = Paint.Style.STROKE
+    }
+    private val gripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF38BDF8.toInt()
+        style = Paint.Style.FILL
+    }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFBAE6FD.toInt()
+        textSize = 9.5f * dp
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+
+    private var dragMode = 0
+    private var startRawX = 0f
+    private var startRawY = 0f
+    private val startRect = RectF()
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 4f || h <= 4f) return
+        val r = 8f * dp
+        canvas.drawRoundRect(1f * dp, 1f * dp, w - 1f * dp, h - 1f * dp, r, r, fillPaint)
+        canvas.drawRoundRect(1f * dp, 1f * dp, w - 1f * dp, h - 1f * dp, r, r, borderPaint)
+        canvas.drawText("DRAG", 6f * dp, 12f * dp, labelPaint)
+        val gripSize = 14f * dp
+        canvas.drawCircle(w - gripSize * 0.65f, h - gripSize * 0.65f, 5.5f * dp, gripPaint)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val gripHit = 28f * dp
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                startRawX = ev.rawX
+                startRawY = ev.rawY
+                startRect.set(getBounds())
+                dragMode = if (ev.x >= width - gripHit && ev.y >= height - gripHit) 2 else 1
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragMode == 0) return false
+                val dx = ev.rawX - startRawX
+                val dy = ev.rawY - startRawY
+                val (maxW, maxH) = getMaxCanvas()
+                val bottomLimit = (maxH - 195f * dp).coerceAtLeast(160f * dp)
+                val next = RectF(startRect)
+                if (dragMode == 1) {
+                    val nl = (startRect.left + dx).coerceIn(8f, (maxW - startRect.width() - 8f).coerceAtLeast(8f))
+                    val nt = (startRect.top + dy).coerceIn(36f, (bottomLimit - startRect.height()).coerceAtLeast(36f))
+                    next.offsetTo(nl, nt)
+                } else {
+                    val minW = 100f * dp
+                    val minH = 38f * dp
+                    val nw = (startRect.width() + dx).coerceIn(minW, (maxW - startRect.left - 8f).coerceAtLeast(minW))
+                    val nh = (startRect.height() + dy).coerceIn(minH, (bottomLimit - startRect.top).coerceAtLeast(minH))
+                    next.set(startRect.left, startRect.top, startRect.left + nw, startRect.top + nh)
+                }
+                onRectMovedOrResized(next)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragMode = 0
+                return true
+            }
+        }
+        return super.onTouchEvent(ev)
     }
 }

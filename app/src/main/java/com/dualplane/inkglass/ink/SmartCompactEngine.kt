@@ -143,8 +143,8 @@ object SmartCompactEngine {
         val clusterH = box.height
         if (clusterH <= 1f || clusterW <= 1f) return null
 
-        val minTriggerH = (if (manualTrigger) 48f else 78f) * density
-        val targetH = 50f * density
+        val minTriggerH = (if (manualTrigger) 34f else 54f) * density
+        val targetH = 44f * density
         if (clusterH < minTriggerH) return null
 
         // Skip huge full-screen diagrams/boxes (only compact handwriting-sized clusters)
@@ -221,28 +221,13 @@ object SmartCompactEngine {
             sBottom = max(sBottom, sb.bottom)
         }
 
-        var tx = 0f
-        var ty = 0f
-        var moved = false
-        if (saliencyGrid != null && sRight > sLeft && sBottom > sTop) {
-            val existingBoxes = existingStrokes.mapNotNull { st ->
-                pointsBox(st)?.let { floatArrayOf(it.left, it.top, it.right, it.bottom) }
-            }
-            val slot = ScreenSaliencyLayoutEngine.findBestSlot(
-                grid = saliencyGrid,
-                clusterLeft = sLeft,
-                clusterTop = sTop,
-                targetW = sRight - sLeft,
-                targetH = sBottom - sTop,
-                existingStrokeBoxes = existingBoxes,
-                density = density
-            )
-            if (slot.movedToWhitespace) {
-                tx = slot.dx
-                ty = slot.dy
-                moved = true
-            }
-        }
+        // v14.1.0: Always anchor compacted handwriting IN PLACE where the user wrote it
+        // (prevents strokes from teleporting away to distant whitespace slots).
+        val tx = 0f
+        val ty = 0f
+        val moved = false
+        @Suppress("UNUSED_VARIABLE")
+        val unusedSaliency = saliencyGrid
 
         val after = if (moved) {
             transformStrokes(eligible, pivotX, pivotY, scale, angleRad, tx, ty)

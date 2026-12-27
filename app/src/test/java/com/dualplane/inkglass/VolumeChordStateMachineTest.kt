@@ -194,4 +194,33 @@ class VolumeChordStateMachineTest {
         assertEquals(0, cb.inkGlassToggles)
         assertFalse(sm.chordConsumed)
     }
+
+    @Test
+    fun stylusTabletNeverHijacksVolDownAsPhoneEraser() {
+        val cb = FakeCallbacks()
+        val sm = VolumeChordStateMachine(cb)
+
+        sm.onKeyDown(
+            VolumeChordStateMachine.KEY_VOL_DOWN,
+            1000L,
+            0,
+            overlayVisible = true,
+            isActivelyTouchingCanvas = false,
+            ctsHoldEnabled = true,
+            allowVolDownEraser = false
+        )
+        assertEquals(VolumeChordStateMachine.KEY_VOL_DOWN, cb.scheduledReplayKey)
+        assertFalse(cb.eraserEngaged)
+        sm.onKeyDown(
+            VolumeChordStateMachine.KEY_VOL_DOWN,
+            1250L,
+            1,
+            overlayVisible = true,
+            isActivelyTouchingCanvas = false,
+            ctsHoldEnabled = true,
+            allowVolDownEraser = false
+        )
+        assertFalse(cb.eraserEngaged)
+        assertEquals(listOf(VolumeChordStateMachine.KEY_VOL_DOWN), cb.replayedKeys)
+    }
 }

@@ -53,6 +53,8 @@ class InkAccessibilityService : AccessibilityService() {
     private var host: DualWindowOverlayHost? = null
     private var stylusCapturedByToolbar = false
     private var stylusYieldedToPeerOverlay = false
+    private var stylusStandbyActive = false
+    private var overlayWindowVisible = true
     private var lastForegroundPkg: String? = null
     @Volatile private var cachedSaliencyGrid: com.dualplane.inkglass.ink.ScreenSaliencyLayoutEngine.OccupancyGrid? = null
     @Volatile private var lastSaliencyCaptureMs: Long = 0L
@@ -156,6 +158,9 @@ class InkAccessibilityService : AccessibilityService() {
     private val ctsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    volumeChord.resetAll()
+                }
                 CircleToSearchTrigger.ACTION_TRIGGER_CTS -> {
                     val delayMs = intent.getLongExtra(CircleToSearchLaunchActivity.EXTRA_DELAY_MS, 0L).coerceIn(0L, 1200L)
                     val withHaptic = intent.getBooleanExtra("with_haptic", true)
@@ -222,6 +227,7 @@ class InkAccessibilityService : AccessibilityService() {
         if (ctsReceiverRegistered) return
         val filter = IntentFilter(CircleToSearchTrigger.ACTION_TRIGGER_CTS).apply {
             addAction(ACTION_CHORD_DIAG)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -295,14 +301,16 @@ class InkAccessibilityService : AccessibilityService() {
             val canceled = (event.flags and KeyEvent.FLAG_CANCELED) != 0
             Log.i("InkGlassChord", "key act=${event.action} code=$code ctsHold=$ctsHoldEnabled canceled=$canceled")
         }
+        val visibleForKeys = isOverlayVisible && host != null && overlayWindowVisible
         return when (event.action) {
             KeyEvent.ACTION_DOWN -> volumeChord.onKeyDown(
                 keyCode = code,
                 nowMs = now,
                 repeatCount = event.repeatCount,
-                overlayVisible = isOverlayVisible && host != null,
+                overlayVisible = visibleForKeys,
                 isActivelyTouchingCanvas = host?.canvasView?.isActivelyTouching == true,
-                ctsHoldEnabled = ctsHoldEnabled
+                ctsHoldEnabled = ctsHoldEnabled,
+                allowVolDownEraser = !hasHardwareStylus()
             )
             KeyEvent.ACTION_UP -> volumeChord.onKeyUp(
                 keyCode = code,
@@ -353,7 +361,8 @@ class InkAccessibilityService : AccessibilityService() {
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         val dir = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
         runCatching {
-            am.adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
+            val stream = if (am.isMusicActive) AudioManager.STREAM_MUSIC else AudioManager.USE_DEFAULT_STREAM_TYPE
+            am.adjustSuggestedStreamVolume(dir, stream, AudioManager.FLAG_SHOW_UI)
         }
     }
 
@@ -463,6 +472,8 @@ class InkAccessibilityService : AccessibilityService() {
             context = this,
             a11yAvailable = true
         )
+        stylusStandbyActive = false
+        overlayWindowVisible = true
         host = DualWindowOverlayHost(
             context = this,
             windowType = coexistentType,
@@ -470,7 +481,23 @@ class InkAccessibilityService : AccessibilityService() {
             onCompositeScreenshotRequest = { captureCompositeScreenshot() },
             onAiCaptureRequest = { onCaptured -> captureCompositeBitmapForAi(onCaptured) },
             onPassthroughModeChanged = { passthrough, inGlassPad ->
-                updateStylusInterception(enableStylusSplit = passthrough && !inGlassPad && stylusSplitCapable)
+                updateStylusInterception(
+                    enableStylusSplit = passthrough && !inGlassPad && !stylusStandbyActive && overlayWindowVisible && stylusSplitCapable
+                )
+            },
+            onStylusStandbyChanged = { standby ->
+                stylusStandbyActive = standby
+                val h = host
+                updateStylusInterception(
+                    enableStylusSplit = (h?.isPassthrough == true) && (h?.isGlassPad != true) && !standby && overlayWindowVisible && stylusSplitCapable
+                )
+            },
+            onWindowVisibilityChangedCallback = { visible ->
+                overlayWindowVisible = visible
+                val h = host
+                updateStylusInterception(
+                    enableStylusSplit = visible && (h?.isPassthrough == true) && (h?.isGlassPad != true) && !stylusStandbyActive && stylusSplitCapable
+                )
             },
             onCloseRequested = { hideOverlay() },
             onTwoFingerScrollRequest = { x1, y1, x2, y2, dur ->
@@ -491,6 +518,8 @@ class InkAccessibilityService : AccessibilityService() {
 
     fun hideOverlay() {
         volumeChord.onOverlayHidden()
+        stylusStandbyActive = false
+        overlayWindowVisible = true
         updateStylusInterception(enableStylusSplit = false)
         stylusCapturedByToolbar = false
         stylusYieldedToPeerOverlay = false
@@ -530,7 +559,7 @@ class InkAccessibilityService : AccessibilityService() {
 
     override fun onMotionEvent(event: MotionEvent) {
         val h = host ?: return
-        if (!h.isPassthrough || h.isGlassPad) return
+        if (!h.isPassthrough || h.isGlassPad || stylusStandbyActive || !overlayWindowVisible) return
         val isStylus = event.isFromSource(InputDevice.SOURCE_STYLUS) ||
             event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_STYLUS ||
             event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_ERASER

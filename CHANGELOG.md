@@ -5,7 +5,7 @@ All notable changes to **InkGlass** live here.
 ## [12.3.0] - 2026-12-21
 ### Added ? InkBeam Instant Cross-Device Photo & Screenshot Sharing
 - **Zero-Flicker Android Share Target (`InkGlassBeamActivity.kt`, `AndroidManifest.xml`):** Share any screenshot, Photo Editor crop, or gallery image -> tap **"Beam to InkGlass"** to compress (`<=1920px` JPEG) and push in `<250ms` without leaving your video or switching apps.
-- **Zero-Dependency DualPlane Relay Cascade (`InkBeamClient.kt`):** Automatically routes via ADB reverse (`127.0.0.1:18802`), local Wi-Fi LAN (`192.168.0.7:18802`), or Tailscale (`100.83.134.51:18802`) with custom relay URL support.
+- **Zero-Dependency DualPlane Relay Cascade (`InkBeamClient.kt`):** Automatically routes via ADB reverse (`127.0.0.1:18802`), local Wi-Fi LAN (`<LAN_IP>:18802`), or Tailscale (`<TAILSCALE_IP>:18802`) with custom relay URL support.
 - **On-Canvas Photo Backdrop Layer (`InkCanvasView.kt`, `DualWindowOverlayHost.kt`):** Beamed photos render cleanly beneath your ink strokes with studio dark matte framing and are automatically included in **Circle-to-Solve AI** and **PNG Exports**.
 - **1-Tap Dock `? Beam` + Zero-Idle Auto-Receive (`DualWindowOverlayHost.kt`):** Tap `? Beam` to pull/clear the latest beamed photo, long-press `? Beam` to beam your current screen+ink to your other device, and auto-receive peer beams while the overlay is visible (0% idle background polling).
 
