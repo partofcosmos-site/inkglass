@@ -72,10 +72,12 @@ object GeminiAppHandoff {
     ): PopupBounds {
         val dp = density.coerceAtLeast(1f)
         val margin = (24 * dp).toInt()
-        val minW = (340 * dp).toInt().coerceAtMost((screenW * 0.88f).toInt())
-        val maxW = (520 * dp).toInt().coerceAtMost((screenW * 0.90f).toInt())
-        val minH = (480 * dp).toInt().coerceAtMost((screenH * 0.78f).toInt())
-        val maxH = (760 * dp).toInt().coerceAtMost((screenH * 0.82f).toInt())
+        val availW = (screenW - margin * 2).coerceAtLeast(100)
+        val availH = (screenH - margin * 2).coerceAtLeast(100)
+        val maxW = (520 * dp).toInt().coerceAtMost(availW)
+        val minW = (340 * dp).toInt().coerceAtMost(maxW)
+        val maxH = (760 * dp).toInt().coerceAtMost((screenH * 0.82f).toInt().coerceAtMost(availH))
+        val minH = (480 * dp).toInt().coerceAtMost(maxH)
 
         val targetW = (anchorW ?: (420 * dp).toInt()).coerceIn(minW, maxW.coerceAtLeast(minW))
         val targetH = (anchorH ?: (620 * dp).toInt()).coerceIn(minH, maxH.coerceAtLeast(minH))
