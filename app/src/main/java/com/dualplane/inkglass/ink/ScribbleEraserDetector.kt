@@ -51,7 +51,7 @@ object ScribbleEraserDetector {
         existingStrokes: List<InkStroke>,
         density: Float = 1f,
         nowUptimeMs: Long = Long.MAX_VALUE,
-        hitMarginPx: Float = 14f * density.coerceAtLeast(1f)
+        hitMarginPx: Float = 6f * density.coerceAtLeast(1f)
     ): ScratchOutResult? {
         if (scribblePoints.size < 5 || existingStrokes.isEmpty()) return null
         val dp = density.coerceAtLeast(1f)
@@ -85,7 +85,7 @@ object ScribbleEraserDetector {
         val legs = extractZigZagLegs(scribblePoints, dp)
         if (legs.size < 3) return null // Need >= 2 sharp reversals (3+ back-and-forth legs)
 
-        val margin = hitMarginPx.coerceAtLeast(10f * dp)
+        val margin = hitMarginPx.coerceAtLeast(5f * dp)
         val boxLeft = sMinX - margin
         val boxTop = sMinY - margin
         val boxRight = sMaxX + margin
@@ -127,7 +127,7 @@ object ScribbleEraserDetector {
             }
 
             val overlapRatio = insideCount.toFloat() / existingPts.size.toFloat()
-            val strokeMargin = max(margin, existing.baseWidth * 0.75f + 6f * dp)
+            val strokeMargin = max(margin, existing.baseWidth * 0.6f + 3f * dp)
             var distinctLegsHit = 0
 
             for (legIdx in legs.indices) {

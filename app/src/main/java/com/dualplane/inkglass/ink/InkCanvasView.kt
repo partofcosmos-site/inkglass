@@ -1311,7 +1311,7 @@ class InkCanvasView(context: Context) : View(context) {
                         (activeBrushEffective == BrushType.PEN || activeBrushEffective == BrushType.FOUNTAIN) &&
                         strokes.isNotEmpty()
                     ) {
-                        val hitMargin = (baseStrokeWidth * 2.0f).coerceAtLeast(14f * densityLocal)
+                        val hitMargin = (baseStrokeWidth * 1.15f).coerceAtLeast(6f * densityLocal)
                         val nowUptimeMs = SystemClock.uptimeMillis()
                         val scratchResult = ScribbleEraserDetector.evaluateScratchOut(
                             scribblePoints = finalPts,
