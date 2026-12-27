@@ -49,14 +49,14 @@ object AirCommandSuppressor {
         }
 
         override fun writeNative(context: Context, value: Int): Boolean {
-            val wrote = runCatching {
+            // Note: Do NOT immediately call Settings.System.getInt() here to verify —
+            // on Android 17 / One UI 9, NameValueCache can return the stale pre-write value
+            // for ~10-30ms even after putInt() returned true and persisted the change.
+            // If SettingsProvider denies the write, putInt() throws SecurityException /
+            // IllegalArgumentException and runCatching returns false.
+            return runCatching {
                 Settings.System.putInt(context.contentResolver, SETTING_KEY, value)
             }.getOrDefault(false)
-            if (!wrote) return false
-            val verified = runCatching {
-                Settings.System.getInt(context.contentResolver, SETTING_KEY, -1) == value
-            }.getOrDefault(false)
-            return verified
         }
 
         override fun writeViaShizuku(value: Int): Boolean {
