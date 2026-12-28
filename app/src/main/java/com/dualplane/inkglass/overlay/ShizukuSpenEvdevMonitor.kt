@@ -296,7 +296,7 @@ object ShizukuSpenEvdevMonitor {
 
                 try {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
-                        var line: String?
+                        var line: String? = null
                         while (running.get() && br.readLine().also { line = it } != null) {
                             val l = line ?: continue
                             val profile = InkSettings.getSpenSwitchGesture(appCtx)
@@ -339,7 +339,7 @@ object ShizukuSpenEvdevMonitor {
             val reader = Thread {
                 runCatching {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
-                        var line: String?
+                        var line: String? = null
                         while (br.readLine().also { line = it } != null) {
                             out.append(line).append('\n')
                         }
