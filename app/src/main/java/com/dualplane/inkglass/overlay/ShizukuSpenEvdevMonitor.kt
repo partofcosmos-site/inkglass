@@ -226,6 +226,7 @@ object ShizukuSpenEvdevMonitor {
 
     private val running = AtomicBoolean(false)
     private val activeProc = AtomicReference<Process?>(null)
+    private val activeRemotePid = java.util.concurrent.atomic.AtomicInteger(-1)
     private val workerThread = AtomicReference<Thread?>(null)
     @Volatile
     private var cachedDevice: DiscoveredDevice? = null
@@ -256,15 +257,24 @@ object ShizukuSpenEvdevMonitor {
 
     fun stop() {
         val wasRunning = running.getAndSet(false)
+        val remotePid = activeRemotePid.getAndSet(-1)
         activeProc.getAndSet(null)?.let { proc ->
+            runCatching { proc.inputStream.close() }
             runCatching { proc.destroyForcibly() }
+        }
+        if (remotePid > 0) {
+            Thread({
+                runCatching {
+                    spawnShizukuProcess("kill -9 $remotePid 2>/dev/null || true")?.waitFor()
+                }
+            }, "inkglass-evdev-reap").apply { isDaemon = true }.start()
         }
         workerThread.getAndSet(null)?.let { t ->
             runCatching { t.interrupt() }
         }
         boundDevicePath = null
         if (wasRunning) {
-            Log.i(TAG, "stopped")
+            Log.i(TAG, "stopped pid=$remotePid")
         }
     }
 
@@ -285,7 +295,7 @@ object ShizukuSpenEvdevMonitor {
                     break
                 }
                 stateMachine.reset()
-                val proc = spawnShizukuProcess("exec getevent -l ${device.path}")
+                val proc = spawnShizukuProcess("echo PID=\$\$; exec getevent -l ${device.path}")
                 if (proc == null) {
                     Log.w(TAG, "spawn_failed path=${device.path}")
                     break
@@ -299,6 +309,13 @@ object ShizukuSpenEvdevMonitor {
                         var line: String? = null
                         while (running.get() && br.readLine().also { line = it } != null) {
                             val l = line ?: continue
+                            if (l.startsWith("PID=")) {
+                                val parsedPid = l.removePrefix("PID=").trim().toIntOrNull() ?: -1
+                                if (parsedPid > 0) {
+                                    activeRemotePid.set(parsedPid)
+                                }
+                                continue
+                            }
                             val profile = InkSettings.getSpenSwitchGesture(appCtx)
                             val triggered = stateMachine.onLine(
                                 rawLine = l,
@@ -317,7 +334,13 @@ object ShizukuSpenEvdevMonitor {
                     }
                 } finally {
                     activeProc.compareAndSet(proc, null)
+                    val leftoverPid = activeRemotePid.getAndSet(-1)
                     runCatching { proc.destroyForcibly() }
+                    if (leftoverPid > 0) {
+                        runCatching {
+                            spawnShizukuProcess("kill -9 $leftoverPid 2>/dev/null || true")?.waitFor()
+                        }
+                    }
                 }
 
                 if (!running.get()) break
