@@ -56,7 +56,7 @@ class InkGlassV1473Test {
     @Test
     fun `evdev state machine toggles repeatedly across Writing and Standby cycles`() {
         val sm = ShizukuSpenEvdevMonitor.EvdevSpenStateMachine()
-        val profile = SpenGestureEngine.ModeSwitchGesture.HYBRID_HOVER_OR_CLICK_TAP
+        val profile = SpenGestureEngine.ModeSwitchGesture.HOVER_DOUBLE_CLICK
 
         // Enter hover
         assertFalse(sm.onLine("EV_KEY       BTN_DIGI             DOWN", 1000L, profile))
