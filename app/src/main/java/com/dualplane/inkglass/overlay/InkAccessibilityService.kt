@@ -62,6 +62,7 @@ class InkAccessibilityService : AccessibilityService() {
     private var airCommandOpenedInGraceWindow = false
     private var suppressClickTapDot = false
     private var pendingSingleHoverClickRunnable: Runnable? = null
+    private var lastSpenModeSwitchMs = 0L
     private var nativeSpenYieldReleaseRunnable: Runnable? = null
     private var lastForegroundPkg: String? = null
     private var lastLoggedHoverPressed: Boolean = false
@@ -572,6 +573,9 @@ class InkAccessibilityService : AccessibilityService() {
             }
         }
         syncAirCommandSuppression()
+        if (hasHardwareStylus()) {
+            ShizukuSpenEvdevMonitor.start(this) { mainHandler.post { triggerSpenModeSwitch(source = "evdev") } }
+        }
         syncStylusHoverCorner()
         OverlayTileService.requestSync(this)
     }
@@ -585,6 +589,7 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     fun hideOverlay() {
+        ShizukuSpenEvdevMonitor.stop()
         AirCommandSuppressor.restoreIfSuppressed(this)
         volumeChord.onOverlayHidden()
         cancelPendingSingleHoverClick()
@@ -657,8 +662,15 @@ class InkAccessibilityService : AccessibilityService() {
         nativeSpenYieldReleaseRunnable = null
     }
 
-    private fun triggerSpenModeSwitch() {
+    private fun triggerSpenModeSwitch(source: String = "ui") {
         val h = host ?: return
+        val nowMs = SystemClock.uptimeMillis()
+        if (nowMs - lastSpenModeSwitchMs < 650L) {
+            Log.i("InkGlassSpen", "mode_switch_dedup source=$source dt=${nowMs - lastSpenModeSwitchMs}ms")
+            return
+        }
+        lastSpenModeSwitchMs = nowMs
+        Log.i("InkGlassSpen", "mode_switch source=$source prevStandby=$stylusStandbyActive")
         cancelPendingSingleHoverClick()
         cancelNativeSpenYieldRelease()
         val dismissAirCmd = airCommandOpenedInGraceWindow || nativeSpenWindowActive
@@ -978,6 +990,7 @@ class InkAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        ShizukuSpenEvdevMonitor.stop()
         AirCommandSuppressor.restoreIfSuppressed(this)
         hideOverlay()
         cleanupTriggers()
