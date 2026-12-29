@@ -1,7 +1,10 @@
 package com.dualplane.inkglass.overlay
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -20,14 +23,13 @@ import com.dualplane.inkglass.beam.InkBeamClient
 import kotlin.math.hypot
 
 /**
- * InkGlass v14.5.1 — Self-Explanatory, S Pen & Finger Draggable InkBeam Control Panel.
+ * InkGlass v14.8.0 — Obsidian Hardware Console InkBeam Panel (Archetype-D/A).
  *
- * Makes cross-device screen & photo beaming 100% transparent in 3 seconds:
- * - Live status badge: Idle / Searching / Connected (<ms>ms · Transport) / Error (exact reason)
- * - Plain-English explanation of what Beam connects to & what happens
- * - Explicit 1-tap actions: Send Screen, Receive Photo, Clear Photo, Test / Reconnect, Auto-Receive
- * - Collapsible custom Relay URL editor (persisted in InkSettings)
- * - Smooth absolute-delta drag with BOTH S Pen (TOOL_TYPE_STYLUS) and finger (TOOL_TYPE_FINGER)
+ * - Live canvas signal-flow topology: [THIS DEVICE] <-- :18802 --> [PC RELAY]
+ * - Zero AI slop: matte obsidian surfaces, 1px structural hairlines, 2dp industrial radii,
+ *   custom vector grip & close indicators, monospace tabular-nums readouts.
+ * - Silky 240Hz S Pen (TOOL_TYPE_STYLUS) & finger dragging via unmodified hardware screen
+ *   coordinates (DualWindowOverlayHost.effectiveRawX/Y), immune to offsetLocation jitter-lock.
  */
 class BeamStudioSheetView(
     context: Context,
@@ -44,10 +46,26 @@ class BeamStudioSheetView(
     private val onDragEnd: () -> Unit = {}
 ) : FrameLayout(context) {
 
+    companion object {
+        private const val COL_CHASSIS = 0xFA08090C.toInt()
+        private const val COL_MODULE = 0xFF0F1218.toInt()
+        private const val COL_BTN = 0xFF151922.toInt()
+        private const val COL_BORDER = 0xFF232834.toInt()
+        private const val COL_BORDER_HI = 0xFF333B4D.toInt()
+        private const val COL_TEXT_PRI = 0xFFF1F5F9.toInt()
+        private const val COL_TEXT_SEC = 0xFF94A3B8.toInt()
+        private const val COL_TEXT_DIM = 0xFF64748B.toInt()
+        private const val COL_GREEN = 0xFF00E575.toInt()
+        private const val COL_AMBER = 0xFFFFB800.toInt()
+        private const val COL_RED = 0xFFFF3B5C.toInt()
+        private const val COL_COBALT = 0xFF3B82F6.toInt()
+    }
+
     private val dp = context.resources.displayMetrics.density
     private val slopPx = 6f * dp
 
-    private val statusDot: View
+    private val topologyView: BeamTopologyView
+    private val statusLed: View
     private val statusBadge: TextView
     private val detailLine: TextView
     private val sendBtn: TextView
@@ -61,6 +79,222 @@ class BeamStudioSheetView(
     private var urlEditorOpen = false
 
     private val interactiveViews = ArrayList<View>()
+
+    private fun boxBg(fill: Int, stroke: Int = COL_BORDER, radiusDp: Float = 2f): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = radiusDp * dp
+            setStroke((1f * dp).toInt().coerceAtLeast(1), stroke)
+        }
+
+    /** Custom machined 6-dot knurled grip vector (zero Unicode emojis). */
+    private inner class VectorGripView(ctx: Context) : View(ctx) {
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_TEXT_DIM
+            style = Paint.Style.FILL
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val r = 1.25f * dp
+            val cx = width / 2f
+            val cy = height / 2f
+            val dx = 4.5f * dp
+            val dy = 3.5f * dp
+            for (ix in -1..1) {
+                for (iy in listOf(-0.5f, 0.5f)) {
+                    canvas.drawCircle(cx + ix * dx, cy + iy * dy, r, dotPaint)
+                }
+            }
+        }
+    }
+
+    /** Crisp 1.6dp vector close icon (zero Unicode X characters). */
+    private inner class VectorCloseView(ctx: Context) : View(ctx) {
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_TEXT_SEC
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * dp
+            strokeCap = Paint.Cap.SQUARE
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val m = 8.5f * dp
+            canvas.drawLine(m, m, width - m, height - m, strokePaint)
+            canvas.drawLine(width - m, m, m, height - m, strokePaint)
+        }
+    }
+
+    /**
+     * Live Hardware Signal-Flow Canvas:
+     * Renders [THIS DEVICE] <---- LINK :18802 ----> [PC RELAY] with live transport,
+     * latency (tabular-nums), and queued photo payload state.
+     */
+    private inner class BeamTopologyView(ctx: Context) : View(ctx) {
+        var state: InkBeamClient.ConnState = InkBeamClient.ConnState.IDLE
+        var transportLabel: String = "PROBING"
+        var latencyMs: Long = 0L
+        var hasPhoto: Boolean = false
+        var photoSummary: String = "QUEUE EMPTY"
+        private var tickPhase = 0f
+
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF060709.toInt()
+            style = Paint.Style.FILL
+        }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_BORDER
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * dp
+        }
+        private val nodeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_MODULE
+            style = Paint.Style.FILL
+        }
+        private val nodeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_BORDER_HI
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * dp
+        }
+        private val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_BORDER_HI
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * dp
+        }
+        private val pulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_GREEN
+            style = Paint.Style.FILL
+        }
+        private val monoTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_TEXT_PRI
+            typeface = Typeface.MONOSPACE
+            textSize = 9.5f * dp
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+        }
+        private val monoSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COL_TEXT_SEC
+            typeface = Typeface.MONOSPACE
+            textSize = 8.5f * dp
+            textAlign = Paint.Align.CENTER
+        }
+        private val rectTmp = RectF()
+
+        private val animator = object : Runnable {
+            override fun run() {
+                if (!isAttachedToWindow) return
+                if (state == InkBeamClient.ConnState.CONNECTED || state == InkBeamClient.ConnState.SEARCHING) {
+                    tickPhase = (tickPhase + 0.045f) % 1f
+                    invalidate()
+                    postDelayed(this, 42L)
+                }
+            }
+        }
+
+        fun updateTelemetry(
+            newState: InkBeamClient.ConnState,
+            transport: String,
+            ms: Long,
+            queued: Boolean,
+            queueText: String
+        ) {
+            state = newState
+            transportLabel = transport.uppercase()
+            latencyMs = ms
+            hasPhoto = queued
+            photoSummary = queueText
+            removeCallbacks(animator)
+            if (isAttachedToWindow && (state == InkBeamClient.ConnState.CONNECTED || state == InkBeamClient.ConnState.SEARCHING)) {
+                postDelayed(animator, 42L)
+            }
+            invalidate()
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            removeCallbacks(animator)
+            if (state == InkBeamClient.ConnState.CONNECTED || state == InkBeamClient.ConnState.SEARCHING) {
+                postDelayed(animator, 42L)
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            removeCallbacks(animator)
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            // Recessed dark screen + 1px structural hairline
+            rectTmp.set(0.5f * dp, 0.5f * dp, w - 0.5f * dp, h - 0.5f * dp)
+            canvas.drawRoundRect(rectTmp, 2f * dp, 2f * dp, bgPaint)
+            canvas.drawRoundRect(rectTmp, 2f * dp, 2f * dp, borderPaint)
+
+            val pad = 10f * dp
+            val nodeW = (w * 0.30f).coerceIn(76f * dp, 112f * dp)
+            val nodeH = 34f * dp
+            val nodeTop = (h - nodeH) * 0.42f
+            val cy = nodeTop + nodeH / 2f
+
+            val accentColor = when (state) {
+                InkBeamClient.ConnState.CONNECTED -> COL_GREEN
+                InkBeamClient.ConnState.SEARCHING -> COL_AMBER
+                InkBeamClient.ConnState.ERROR -> COL_RED
+                InkBeamClient.ConnState.IDLE -> COL_TEXT_DIM
+            }
+
+            // Left Node: THIS DEVICE
+            val leftRect = RectF(pad, nodeTop, pad + nodeW, nodeTop + nodeH)
+            canvas.drawRoundRect(leftRect, 2f * dp, 2f * dp, nodeFillPaint)
+            nodeStrokePaint.color = COL_BORDER_HI
+            canvas.drawRoundRect(leftRect, 2f * dp, 2f * dp, nodeStrokePaint)
+            monoTitle.color = COL_TEXT_PRI
+            canvas.drawText("THIS DEVICE", leftRect.centerX(), leftRect.top + 14.5f * dp, monoTitle)
+            monoSub.color = COL_TEXT_SEC
+            canvas.drawText(InkBeamClient.deviceLabel().take(12).uppercase(), leftRect.centerX(), leftRect.top + 26.5f * dp, monoSub)
+
+            // Right Node: PC RELAY
+            val rightRect = RectF(w - pad - nodeW, nodeTop, w - pad, nodeTop + nodeH)
+            canvas.drawRoundRect(rightRect, 2f * dp, 2f * dp, nodeFillPaint)
+            nodeStrokePaint.color = if (state == InkBeamClient.ConnState.CONNECTED) accentColor else COL_BORDER_HI
+            canvas.drawRoundRect(rightRect, 2f * dp, 2f * dp, nodeStrokePaint)
+            monoTitle.color = if (state == InkBeamClient.ConnState.CONNECTED) accentColor else COL_TEXT_PRI
+            canvas.drawText("PC RELAY", rightRect.centerX(), rightRect.top + 14.5f * dp, monoTitle)
+            monoSub.color = if (hasPhoto) COL_GREEN else COL_TEXT_SEC
+            canvas.drawText(photoSummary.take(14), rightRect.centerX(), rightRect.top + 26.5f * dp, monoSub)
+
+            // Center Signal Rail
+            val x1 = leftRect.right + 4f * dp
+            val x2 = rightRect.left - 4f * dp
+            linkPaint.color = if (state == InkBeamClient.ConnState.CONNECTED) (accentColor and 0x00FFFFFF) or 0x66000000 else COL_BORDER_HI
+            canvas.drawLine(x1, cy, x2, cy, linkPaint)
+
+            // Animated packet ticks along the rail
+            if (x2 > x1 + 12f * dp && (state == InkBeamClient.ConnState.CONNECTED || state == InkBeamClient.ConnState.SEARCHING)) {
+                pulsePaint.color = accentColor
+                val px = x1 + (x2 - x1) * tickPhase
+                canvas.drawRect(px - 4f * dp, cy - 1.5f * dp, px + 4f * dp, cy + 1.5f * dp, pulsePaint)
+            }
+
+            // Center telemetry labels (transport + latency)
+            val midX = (x1 + x2) / 2f
+            monoTitle.color = accentColor
+            canvas.drawText(transportLabel.take(12), midX, cy - 5.5f * dp, monoTitle)
+            monoSub.color = COL_TEXT_SEC
+            val bottomTag = when (state) {
+                InkBeamClient.ConnState.CONNECTED -> "${latencyMs}ms · :18802"
+                InkBeamClient.ConnState.SEARCHING -> "SCANNING :18802"
+                InkBeamClient.ConnState.ERROR -> "NO ROUTE :18802"
+                InkBeamClient.ConnState.IDLE -> "STANDBY"
+            }
+            canvas.drawText(bottomTag, midX, cy + 12.5f * dp, monoSub)
+        }
+    }
 
     private inner class DraggableBeamContainer(ctx: Context) : LinearLayout(ctx) {
         private var downRawX = 0f
@@ -84,10 +318,12 @@ class BeamStudioSheetView(
         }
 
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            val rx = DualWindowOverlayHost.effectiveRawX(ev)
+            val ry = DualWindowOverlayHost.effectiveRawY(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = ev.rawX
-                    downRawY = ev.rawY
+                    downRawX = rx
+                    downRawY = ry
                     val pos = onDragStart()
                     startWinX = pos.first
                     startWinY = pos.second
@@ -96,8 +332,8 @@ class BeamStudioSheetView(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (isInsideInteractive(downRawX, downRawY)) return false
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
+                    val dx = rx - downRawX
+                    val dy = ry - downRawY
                     if (hypot(dx.toDouble(), dy.toDouble()) > slopPx) {
                         dragging = true
                         parent?.requestDisallowInterceptTouchEvent(true)
@@ -114,17 +350,19 @@ class BeamStudioSheetView(
         }
 
         override fun onTouchEvent(ev: MotionEvent): Boolean {
+            val rx = DualWindowOverlayHost.effectiveRawX(ev)
+            val ry = DualWindowOverlayHost.effectiveRawY(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = ev.rawX
-                    downRawY = ev.rawY
+                    downRawX = rx
+                    downRawY = ry
                     val pos = onDragStart()
                     startWinX = pos.first
                     startWinY = pos.second
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    onDragMove(startWinX, startWinY, (ev.rawX - downRawX).toInt(), (ev.rawY - downRawY).toInt())
+                    onDragMove(startWinX, startWinY, (rx - downRawX).toInt(), (ry - downRawY).toInt())
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -138,110 +376,71 @@ class BeamStudioSheetView(
     }
 
     init {
-        isFocusable = true
-        isFocusableInTouchMode = true
-
-        val card = DraggableBeamContainer(context).apply {
+        val root = DraggableBeamContainer(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = ObsidianGlass.surface(
-                dp = dp,
-                fill = ObsidianGlass.BG_GLASS_PANEL,
-                border = ObsidianGlass.BORDER_SUBTLE,
-                radiusDp = 20f,
-                strokeDp = 1.2f
-            )
-            elevation = 18 * dp
-            setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            background = boxBg(COL_CHASSIS, COL_BORDER_HI, 2f)
+            elevation = 14f * dp
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        addView(card)
+        addView(root)
 
-        // Top drag handle bar (works with both S Pen and finger)
-        val grabStrip = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (18 * dp).toInt())
-            addView(View(context).apply {
-                background = GradientDrawable().apply {
-                    setColor(0x66FFFFFF)
-                    cornerRadius = 999f * dp
-                }
-                layoutParams = LinearLayout.LayoutParams((44 * dp).toInt(), (4 * dp).toInt())
-            })
-            attachAbsoluteDrag(this)
-        }
-        card.addView(grabStrip)
-
-        // Header row: Drag icon + Title + Live Status Badge + Close button
+        // 1. Machined 30dp Top Header Bar (Full S Pen + Finger Drag Handle)
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            minimumHeight = (30 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
         }
+        attachDrag(header)
 
-        val titleView = TextView(context).apply {
-            text = "\u22EE\u22EE InkBeam"
-            textSize = 14f
-            setTextColor(ObsidianGlass.TEXT_PRIMARY)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            isSingleLine = true
-            setPadding(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt())
-            attachAbsoluteDrag(this)
-        }
-        header.addView(titleView)
-
-        val badgeWrap = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((8 * dp).toInt(), (3 * dp).toInt(), (8 * dp).toInt(), (3 * dp).toInt())
-            background = ObsidianGlass.surface(
-                dp = dp,
-                fill = ObsidianGlass.BG_SURFACE,
-                border = ObsidianGlass.BORDER_SUBTLE,
-                radiusDp = 999f
-            )
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = (8 * dp).toInt()
-            }
-            attachAbsoluteDrag(this)
-        }
-
-        statusDot = View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0xFF94A3B8.toInt())
-            }
-            layoutParams = LinearLayout.LayoutParams((7 * dp).toInt(), (7 * dp).toInt()).apply {
+        val grip = VectorGripView(context).apply {
+            layoutParams = LinearLayout.LayoutParams((20 * dp).toInt(), (24 * dp).toInt()).apply {
                 rightMargin = (6 * dp).toInt()
             }
         }
+        header.addView(grip)
+
+        statusLed = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COL_AMBER)
+            }
+            layoutParams = LinearLayout.LayoutParams((7 * dp).toInt(), (7 * dp).toInt()).apply {
+                rightMargin = (7 * dp).toInt()
+            }
+        }
+        header.addView(statusLed)
+
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(context).apply {
+            text = "01 // INKBEAM RELAY"
+            textSize = 11.5f
+            setTextColor(COL_TEXT_PRI)
+            typeface = Typeface.MONOSPACE
+            paint.isFakeBoldText = true
+            isSingleLine = true
+        })
         statusBadge = TextView(context).apply {
-            text = "Idle"
-            textSize = 11f
-            setTextColor(ObsidianGlass.TEXT_PRIMARY)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            text = "INITIALIZING..."
+            textSize = 9.5f
+            setTextColor(COL_AMBER)
+            typeface = Typeface.MONOSPACE
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
         }
-        badgeWrap.addView(statusDot)
-        badgeWrap.addView(statusBadge)
-        header.addView(badgeWrap)
+        titleCol.addView(statusBadge)
+        header.addView(titleCol)
 
-        val closeBtn = TextView(context).apply {
-            text = "\u2715"
-            textSize = 13.5f
-            setTextColor(0xFFFCA5A5.toInt())
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            gravity = Gravity.CENTER
-            minWidth = (32 * dp).toInt()
-            minHeight = (28 * dp).toInt()
-            background = ObsidianGlass.surface(
-                dp = dp,
-                fill = 0x26FB7185.toInt(),
-                border = 0x66FB7185.toInt(),
-                radiusDp = 10f
-            )
-            setPadding((7 * dp).toInt(), (3 * dp).toInt(), (7 * dp).toInt(), (3 * dp).toInt())
+        val closeBtn = VectorCloseView(context).apply {
+            background = boxBg(COL_MODULE, COL_BORDER, 2f)
+            layoutParams = LinearLayout.LayoutParams((28 * dp).toInt(), (28 * dp).toInt())
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 onClose()
@@ -249,127 +448,125 @@ class BeamStudioSheetView(
         }
         interactiveViews.add(closeBtn)
         header.addView(closeBtn)
-        card.addView(header)
+        root.addView(header)
 
-        // Plain-English explanation
-        val explainView = TextView(context).apply {
-            text = "Mirror your screen + ink or pull a photo between your Tab S9 FE+, Galaxy M56, and PC Relay so you can annotate over it."
-            textSize = 11.5f
-            setTextColor(ObsidianGlass.TEXT_SECONDARY)
-            setLineSpacing(0f, 1.25f)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (6 * dp).toInt()
-            }
-            attachAbsoluteDrag(this)
+        // 2. Live Hardware Signal-Flow Canvas
+        topologyView = BeamTopologyView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (58 * dp).toInt()
+            ).apply { bottomMargin = (8 * dp).toInt() }
         }
-        card.addView(explainView)
+        attachDrag(topologyView)
+        root.addView(topologyView)
 
-        // Live target / last-photo detail line
+        // 3. Plain-English Status / Guidance Strip
         detailLine = TextView(context).apply {
-            text = "Checking ADB Tunnel, LAN Wi-Fi & Tailscale relay\u2026"
-            textSize = 11f
-            setTextColor(0xFF94A3B8.toInt())
-            isSingleLine = false
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding((9 * dp).toInt(), (6 * dp).toInt(), (9 * dp).toInt(), (6 * dp).toInt())
-            background = ObsidianGlass.surface(
-                dp = dp,
-                fill = ObsidianGlass.BG_DEEP,
-                border = ObsidianGlass.BORDER_SUBTLE,
-                radiusDp = 10f
-            )
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (7 * dp).toInt()
-            }
+            text = "Probing ADB Tunnel & LAN Wi-Fi (:18802)..."
+            textSize = 10.5f
+            setTextColor(COL_TEXT_SEC)
+            typeface = Typeface.SANS_SERIF
+            setLineSpacing(2f * dp, 1f)
+            background = boxBg(COL_MODULE, COL_BORDER, 2f)
+            setPadding((9 * dp).toInt(), (7 * dp).toInt(), (9 * dp).toInt(), (7 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (9 * dp).toInt() }
         }
-        card.addView(detailLine)
+        root.addView(detailLine)
 
-        // Primary 1-tap action row: Send Screen | Receive Photo | Clear Photo
-        val actionRow = LinearLayout(context).apply {
+        // 4. Primary 2-Action Deck: SEND SCREEN | PULL PHOTO
+        val primaryRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (9 * dp).toInt()
-            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (7 * dp).toInt() }
         }
+        sendBtn = makeActionBtn(
+            label = "SEND SCREEN",
+            fill = COL_COBALT,
+            textColor = Color.WHITE,
+            stroke = 0xFF60A5FA.toInt(),
+            onClick = onSendScreen
+        )
+        receiveBtn = makeActionBtn(
+            label = "PULL PHOTO",
+            fill = COL_BTN,
+            textColor = COL_TEXT_PRI,
+            stroke = COL_BORDER_HI,
+            onClick = onReceivePhoto
+        )
+        primaryRow.addView(sendBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = (6 * dp).toInt()
+        })
+        primaryRow.addView(receiveBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(primaryRow)
 
-        sendBtn = makePrimaryBtn("\u2B06 Send Screen", 0xFF38BDF8.toInt(), ObsidianGlass.BG_DEEP) {
-            onSendScreen()
-        }
-        receiveBtn = makePrimaryBtn("\u2B07 Receive", 0xFF1E293B.toInt(), ObsidianGlass.TEXT_PRIMARY, stroke = 0x8838BDF8.toInt()) {
-            onReceivePhoto()
-        }
-        clearBtn = makePrimaryBtn("\u2715 Clear", 0x26FB7185.toInt(), 0xFFFCA5A5.toInt(), stroke = 0x66FB7185.toInt()) {
-            onClearPhoto()
-        }
-
-        val gap = (6 * dp).toInt()
-        actionRow.addView(sendBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f))
-        actionRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        actionRow.addView(receiveBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        actionRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        actionRow.addView(clearBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f))
-        card.addView(actionRow)
-
-        // Secondary controls row: Auto-Receive toggle | Test / Reconnect | Relay URL
-        val ctrlRow = LinearLayout(context).apply {
+        // 5. Secondary 3-Control Utility Spine: CLEAR | AUTO-PULL | PING RELAY
+        val utilRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (8 * dp).toInt()
-            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (7 * dp).toInt() }
         }
-
-        autoToggleBtn = makeSecondaryBtn("") {
+        clearBtn = makeUtilBtn("CLEAR", onClearPhoto)
+        autoToggleBtn = makeUtilBtn("AUTO: OFF") {
             val next = !InkSettings.isBeamAutoReceiveEnabled(context)
             InkSettings.setBeamAutoReceiveEnabled(context, next)
             refreshAutoReceiveUi(next)
             onAutoReceiveToggled(next)
         }
-        reconnectBtn = makeSecondaryBtn("\u21BB Test / Connect") {
-            onProbeRelay()
-        }
-        urlToggleBtn = makeSecondaryBtn("Relay URL \u25BE") {
-            urlEditorOpen = !urlEditorOpen
-            urlEditorRow.visibility = if (urlEditorOpen) View.VISIBLE else View.GONE
-            urlToggleBtn.text = if (urlEditorOpen) "Relay URL \u25B4" else "Relay URL \u25BE"
-        }
+        reconnectBtn = makeUtilBtn("PING RELAY", onProbeRelay)
+        utilRow.addView(clearBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f).apply {
+            rightMargin = (5 * dp).toInt()
+        })
+        utilRow.addView(autoToggleBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply {
+            rightMargin = (5 * dp).toInt()
+        })
+        utilRow.addView(reconnectBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f))
+        root.addView(utilRow)
 
-        ctrlRow.addView(autoToggleBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f))
-        ctrlRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        ctrlRow.addView(reconnectBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f))
-        ctrlRow.addView(View(context), LinearLayout.LayoutParams(gap, 1))
-        ctrlRow.addView(urlToggleBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f))
-        card.addView(ctrlRow)
+        // 6. Relay Endpoint Config Toggle & Collapsible Drawer
+        val savedUrl = InkSettings.getBeamRelayUrl(context)
+        urlToggleBtn = TextView(context).apply {
+            text = if (savedUrl.isBlank()) "RELAY CONFIG [AUTO]" else "RELAY CONFIG [${savedUrl.removePrefix("http://").take(22)}]"
+            textSize = 9.5f
+            setTextColor(COL_TEXT_DIM)
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((2 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt(), (2 * dp).toInt())
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                urlEditorOpen = !urlEditorOpen
+                urlEditorRow.visibility = if (urlEditorOpen) View.VISIBLE else View.GONE
+            }
+        }
+        interactiveViews.add(urlToggleBtn)
+        root.addView(urlToggleBtn)
 
-        // Collapsible custom Relay URL editor
         urlEditorRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            background = ObsidianGlass.surface(
-                dp = dp,
-                fill = ObsidianGlass.BG_SURFACE,
-                border = ObsidianGlass.BORDER_SUBTLE,
-                radiusDp = 12f
-            )
-            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (5 * dp).toInt(), (4 * dp).toInt())
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (7 * dp).toInt()
-            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * dp).toInt() }
         }
         urlInput = EditText(context).apply {
-            hint = "Auto (127.0.0.1 / LAN / Tailscale :18802)"
-            setText(InkSettings.getBeamRelayUrl(context))
-            setHintTextColor(0xFF64748B.toInt())
-            setTextColor(ObsidianGlass.TEXT_PRIMARY)
-            textSize = 11.5f
+            setText(savedUrl)
+            hint = "http://192.168.0.7:18802"
+            textSize = 10.5f
+            typeface = Typeface.MONOSPACE
+            setTextColor(COL_TEXT_PRI)
+            setHintTextColor(COL_TEXT_DIM)
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_DONE
-            background = null
-            setPadding((4 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            background = boxBg(0xFF060709.toInt(), COL_BORDER_HI, 2f)
+            setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_DONE) {
                     saveRelayUrl()
@@ -377,62 +574,63 @@ class BeamStudioSheetView(
                 } else false
             }
         }
-        val saveUrlBtn = TextView(context).apply {
-            text = "Save"
-            textSize = 11f
-            setTextColor(ObsidianGlass.BG_DEEP)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(ObsidianGlass.ACCENT_ICE)
-                cornerRadius = 9 * dp
-            }
-            setPadding((10 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
-            setOnClickListener {
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                saveRelayUrl()
-            }
-        }
         interactiveViews.add(urlInput)
-        interactiveViews.add(saveUrlBtn)
-        urlEditorRow.addView(urlInput)
-        urlEditorRow.addView(saveUrlBtn)
-        card.addView(urlEditorRow)
+        val saveUrlBtn = makeUtilBtn("SAVE") { saveRelayUrl() }
+        val autoUrlBtn = makeUtilBtn("AUTO") {
+            urlInput.setText("")
+            saveRelayUrl()
+        }
+        urlEditorRow.addView(urlInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = (5 * dp).toInt()
+        })
+        urlEditorRow.addView(saveUrlBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = (4 * dp).toInt()
+        })
+        urlEditorRow.addView(autoUrlBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(urlEditorRow)
 
         refreshAutoReceiveUi(InkSettings.isBeamAutoReceiveEnabled(context))
         refreshClearButtonState()
     }
 
     private fun saveRelayUrl() {
-        val cleaned = InkBeamClient.normalizeBaseUrl(urlInput.text?.toString().orEmpty())
-        InkSettings.setBeamRelayUrl(context, cleaned)
-        urlInput.setText(cleaned)
-        onRelayUrlSaved(cleaned)
+        val raw = urlInput.text?.toString()?.trim().orEmpty()
+        val norm = if (raw.isBlank()) "" else InkBeamClient.normalizeBaseUrl(raw)
+        InkSettings.setBeamRelayUrl(context, norm)
+        InkBeamClient.resetCachedTransport()
+        urlInput.setText(norm)
+        urlToggleBtn.text = if (norm.isBlank()) "RELAY CONFIG [AUTO]" else "RELAY CONFIG [${norm.removePrefix("http://").take(22)}]"
+        urlEditorOpen = false
+        urlEditorRow.visibility = View.GONE
+        onRelayUrlSaved(norm)
     }
 
-    private fun attachAbsoluteDrag(v: View) {
+    private fun attachDrag(v: View) {
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
         var dragging = false
-        v.setOnTouchListener { _, ev ->
+        v.setOnTouchListener { view, ev ->
+            val rx = DualWindowOverlayHost.effectiveRawX(ev)
+            val ry = DualWindowOverlayHost.effectiveRawY(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX
-                    downY = ev.rawY
+                    downX = rx
+                    downY = ry
                     val pos = onDragStart()
                     startX = pos.first
                     startY = pos.second
                     dragging = false
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - downX
-                    val dy = ev.rawY - downY
+                    val dx = rx - downX
+                    val dy = ry - downY
                     if (!dragging && hypot(dx.toDouble(), dy.toDouble()) > slopPx) {
                         dragging = true
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     if (dragging) {
                         onDragMove(startX, startY, dx.toInt(), dy.toInt())
@@ -449,26 +647,23 @@ class BeamStudioSheetView(
         }
     }
 
-    private fun makePrimaryBtn(
+    private fun makeActionBtn(
         label: String,
         fill: Int,
         textColor: Int,
-        stroke: Int = fill,
+        stroke: Int,
         onClick: () -> Unit
     ): TextView {
         val btn = TextView(context).apply {
             text = label
-            textSize = 11.5f
+            textSize = 11f
             setTextColor(textColor)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            typeface = Typeface.MONOSPACE
+            paint.isFakeBoldText = true
             gravity = Gravity.CENTER
             isSingleLine = true
-            background = GradientDrawable().apply {
-                setColor(fill)
-                cornerRadius = 11 * dp
-                setStroke((1 * dp).toInt(), stroke)
-            }
-            setPadding((8 * dp).toInt(), (9 * dp).toInt(), (8 * dp).toInt(), (9 * dp).toInt())
+            background = boxBg(fill, stroke, 2f)
+            setPadding((8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt())
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 onClick()
@@ -478,21 +673,17 @@ class BeamStudioSheetView(
         return btn
     }
 
-    private fun makeSecondaryBtn(label: String, onClick: () -> Unit): TextView {
+    private fun makeUtilBtn(label: String, onClick: () -> Unit): TextView {
         val btn = TextView(context).apply {
             text = label
-            textSize = 10.5f
-            setTextColor(ObsidianGlass.TEXT_PRIMARY)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            textSize = 9.5f
+            setTextColor(COL_TEXT_PRI)
+            typeface = Typeface.MONOSPACE
+            paint.isFakeBoldText = true
             gravity = Gravity.CENTER
             isSingleLine = true
-            background = ObsidianGlass.surface(
-                dp = dp,
-                fill = ObsidianGlass.BG_SURFACE,
-                border = ObsidianGlass.BORDER_SUBTLE,
-                radiusDp = 9f
-            )
-            setPadding((6 * dp).toInt(), (7 * dp).toInt(), (6 * dp).toInt(), (7 * dp).toInt())
+            background = boxBg(COL_BTN, COL_BORDER, 2f)
+            setPadding((7 * dp).toInt(), (7 * dp).toInt(), (7 * dp).toInt(), (7 * dp).toInt())
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 onClick()
@@ -503,34 +694,45 @@ class BeamStudioSheetView(
     }
 
     private fun refreshAutoReceiveUi(enabled: Boolean) {
-        autoToggleBtn.text = if (enabled) "Auto-Rx: ON" else "Auto-Rx: OFF"
-        autoToggleBtn.setTextColor(if (enabled) 0xFF34D399.toInt() else ObsidianGlass.TEXT_MUTED)
-        autoToggleBtn.background = ObsidianGlass.surface(
-            dp = dp,
-            fill = if (enabled) 0x1F34D399.toInt() else ObsidianGlass.BG_SURFACE,
-            border = if (enabled) 0x6634D399.toInt() else ObsidianGlass.BORDER_SUBTLE,
-            radiusDp = 9f
+        autoToggleBtn.text = if (enabled) "AUTO: ON" else "AUTO: OFF"
+        autoToggleBtn.setTextColor(if (enabled) COL_GREEN else COL_TEXT_SEC)
+        autoToggleBtn.background = boxBg(
+            fill = if (enabled) 0xFF0A2418.toInt() else COL_BTN,
+            stroke = if (enabled) COL_GREEN else COL_BORDER,
+            radiusDp = 2f
         )
+    }
+
+    private fun styleReceiveBtn(hasQueuedPhoto: Boolean) {
+        if (hasQueuedPhoto) {
+            receiveBtn.setTextColor(0xFF05140C.toInt())
+            receiveBtn.background = boxBg(COL_GREEN, 0xFF4ADE80.toInt(), 2f)
+        } else {
+            receiveBtn.setTextColor(COL_TEXT_PRI)
+            receiveBtn.background = boxBg(COL_BTN, COL_BORDER_HI, 2f)
+        }
     }
 
     fun refreshClearButtonState() {
         val active = hasBackdropPhoto()
         clearBtn.isEnabled = active
-        clearBtn.alpha = if (active) 1f else 0.42f
+        clearBtn.alpha = if (active) 1f else 0.38f
     }
 
     fun setSearching(detail: String) {
-        setDotColor(0xFFFBBF24.toInt())
-        statusBadge.text = "Searching\u2026"
-        statusBadge.setTextColor(0xFFFDE68A.toInt())
+        setLedColor(COL_AMBER)
+        statusBadge.text = "PROBING RELAY..."
+        statusBadge.setTextColor(COL_AMBER)
         detailLine.text = detail
+        topologyView.updateTelemetry(InkBeamClient.ConnState.SEARCHING, "PROBING", 0L, false, "SCANNING")
+        styleReceiveBtn(false)
         refreshClearButtonState()
     }
 
     fun setBusyAction(badge: String, detail: String) {
-        setDotColor(0xFF38BDF8.toInt())
-        statusBadge.text = badge
-        statusBadge.setTextColor(0xFFBAE6FD.toInt())
+        setLedColor(COL_COBALT)
+        statusBadge.text = badge.uppercase()
+        statusBadge.setTextColor(0xFF93C5FD.toInt())
         detailLine.text = detail
         refreshClearButtonState()
     }
@@ -538,43 +740,51 @@ class BeamStudioSheetView(
     fun applyProbeResult(res: InkBeamClient.BeamProbeResult) {
         when (res.state) {
             InkBeamClient.ConnState.CONNECTED -> {
-                setDotColor(0xFF22C55E.toInt())
-                statusBadge.text = "Connected \u00B7 ${res.transportLabel} (${res.latencyMs}ms)"
-                statusBadge.setTextColor(0xFF86EFAC.toInt())
-                val photoInfo = if (res.hasPhoto && res.meta != null) {
-                    val kb = (res.meta.size + 512) / 1024
-                    "Waiting photo: ${res.meta.device} (${kb} KB) \u2014 tap Receive"
+                setLedColor(COL_GREEN)
+                statusBadge.text = "ONLINE · ${res.transportLabel.uppercase()} (${res.latencyMs}ms)"
+                statusBadge.setTextColor(COL_GREEN)
+                val hasImg = res.hasPhoto && res.meta != null
+                val queueTag = if (hasImg) "${(res.meta!!.size + 512) / 1024} KB READY" else "QUEUE EMPTY"
+                topologyView.updateTelemetry(InkBeamClient.ConnState.CONNECTED, res.transportLabel, res.latencyMs, hasImg, queueTag)
+                styleReceiveBtn(hasImg)
+                detailLine.text = if (hasImg) {
+                    val kb = (res.meta!!.size + 512) / 1024
+                    "Photo ready from ${res.meta.device} ($kb KB). Tap PULL PHOTO to place it on your canvas."
                 } else {
-                    "Relay ready (${res.baseUrl}) \u2014 tap Send Screen or Share \u2192 Beam to InkGlass"
+                    "Connected via ${res.transportLabel} (${res.baseUrl}). Tap SEND SCREEN here, then PULL PHOTO on your other device."
                 }
-                detailLine.text = photoInfo
             }
             InkBeamClient.ConnState.ERROR -> {
-                setDotColor(0xFFFB7185.toInt())
-                statusBadge.text = "Error \u00B7 ${res.errorReason}"
-                statusBadge.setTextColor(0xFFFCA5A5.toInt())
-                detailLine.text = "Could not reach PC Relay (:18802). Check USB/ADB tunnel, Wi-Fi LAN, or Tailscale, then tap Test / Connect."
+                setLedColor(COL_RED)
+                statusBadge.text = "OFFLINE · ${res.errorReason.uppercase()}"
+                statusBadge.setTextColor(COL_RED)
+                topologyView.updateTelemetry(InkBeamClient.ConnState.ERROR, "OFFLINE", 0L, false, "UNREACHABLE")
+                styleReceiveBtn(false)
+                detailLine.text = "Cannot reach PC Relay (:18802). Connect USB/ADB or tap RELAY CONFIG and enter your PC LAN IP (e.g. http://192.168.0.7:18802)."
             }
-            InkBeamClient.ConnState.SEARCHING -> setSearching("Probing InkBeam relay\u2026")
+            InkBeamClient.ConnState.SEARCHING -> setSearching("Probing ADB Tunnel, LAN Wi-Fi & Tailscale (:18802)...")
             InkBeamClient.ConnState.IDLE -> {
-                setDotColor(0xFF94A3B8.toInt())
-                statusBadge.text = "Idle"
-                statusBadge.setTextColor(ObsidianGlass.TEXT_PRIMARY)
+                setLedColor(COL_TEXT_DIM)
+                statusBadge.text = "STANDBY"
+                statusBadge.setTextColor(COL_TEXT_SEC)
+                topologyView.updateTelemetry(InkBeamClient.ConnState.IDLE, "STANDBY", 0L, false, "IDLE")
+                styleReceiveBtn(false)
             }
         }
         refreshClearButtonState()
     }
 
     fun showActionResult(ok: Boolean, badge: String, detail: String) {
-        setDotColor(if (ok) 0xFF22C55E.toInt() else 0xFFFB7185.toInt())
-        statusBadge.text = badge
-        statusBadge.setTextColor(if (ok) 0xFF86EFAC.toInt() else 0xFFFCA5A5.toInt())
+        val col = if (ok) COL_GREEN else COL_RED
+        setLedColor(col)
+        statusBadge.text = badge.uppercase()
+        statusBadge.setTextColor(col)
         detailLine.text = detail
         refreshClearButtonState()
     }
 
-    private fun setDotColor(color: Int) {
-        (statusDot.background as? GradientDrawable)?.setColor(color)
+    private fun setLedColor(color: Int) {
+        (statusLed.background as? GradientDrawable)?.setColor(color)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

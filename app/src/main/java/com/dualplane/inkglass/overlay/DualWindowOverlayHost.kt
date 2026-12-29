@@ -1093,8 +1093,15 @@ class DualWindowOverlayHost(
         target.getLocationOnScreen(screenLoc)
         val copy = MotionEvent.obtain(rawEvent)
         copy.offsetLocation(-screenLoc[0].toFloat(), -screenLoc[1].toFloat())
-        target.dispatchTouchEvent(copy)
-        copy.recycle()
+        activeStylusRawX = rawEvent.rawX
+        activeStylusRawY = rawEvent.rawY
+        activeStylusDispatching = true
+        try {
+            target.dispatchTouchEvent(copy)
+        } finally {
+            activeStylusDispatching = false
+            copy.recycle()
+        }
     }
 
     fun dispatchStylusHoverToOverlay(rawEvent: MotionEvent): Boolean {
@@ -1207,7 +1214,7 @@ class DualWindowOverlayHost(
             setOnTouchListener { _, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        downX = ev.rawX; downY = ev.rawY
+                        downX = effectiveRawX(ev); downY = effectiveRawY(ev)
                         startX = canvasParams.x; startY = canvasParams.y
                         true
                     }
@@ -1240,7 +1247,7 @@ class DualWindowOverlayHost(
             setOnTouchListener { _, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        downX = ev.rawX; downY = ev.rawY
+                        downX = effectiveRawX(ev); downY = effectiveRawY(ev)
                         startW = canvasParams.width; startH = canvasParams.height
                         true
                     }
@@ -1366,8 +1373,8 @@ class DualWindowOverlayHost(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (isTouchInsideSlidersOrResize(downRawX, downRawY)) return false
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
+                    val dx = effectiveRawX(ev) - downRawX
+                    val dy = effectiveRawY(ev) - downRawY
                     val dist = hypot(dx.toDouble(), dy.toDouble())
                     if (dist > slopPx) {
                         if (abs(dx) > abs(dy) * 1.25f && canScrollStripHorizontallyAt(downRawX, downRawY)) {
@@ -1426,15 +1433,15 @@ class DualWindowOverlayHost(
         handle.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX; downY = ev.rawY
+                    downX = effectiveRawX(ev); downY = effectiveRawY(ev)
                     startX = toolbarParams.x; startY = toolbarParams.y
                     moved = false; longFired = false
                     handler.postDelayed(lpRunnable, 380L)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - downX
-                    val dy = ev.rawY - downY
+                    val dx = effectiveRawX(ev) - downX
+                    val dy = effectiveRawY(ev) - downY
                     if (!moved && hypot(dx.toDouble(), dy.toDouble()) > slopPx) {
                         moved = true
                         handler.removeCallbacks(lpRunnable)
@@ -1476,7 +1483,7 @@ class DualWindowOverlayHost(
         handle.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = ev.rawX; downRawY = ev.rawY; downLocalY = ev.y
+                    downRawX = effectiveRawX(ev); downRawY = effectiveRawY(ev); downLocalY = ev.y
                     downTimeMs = ev.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
                     startX = toolbarParams.x; startY = toolbarParams.y
                     moved = false; longFired = false
@@ -1485,8 +1492,8 @@ class DualWindowOverlayHost(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
+                    val dx = effectiveRawX(ev) - downRawX
+                    val dy = effectiveRawY(ev) - downRawY
                     if (!moved && hypot(dx.toDouble(), dy.toDouble()) > slopPx) {
                         moved = true
                         handler.removeCallbacks(lpRunnable)
@@ -1609,8 +1616,8 @@ class DualWindowOverlayHost(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
+                    val dx = effectiveRawX(ev) - downRawX
+                    val dy = effectiveRawY(ev) - downRawY
                     if (!dragged && hypot(dx.toDouble(), dy.toDouble()) > slopPx) {
                         dragged = true
                         v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -3383,6 +3390,13 @@ class DualWindowOverlayHost(
 
 
     companion object {
+        @Volatile private var activeStylusDispatching = false
+        @Volatile private var activeStylusRawX = 0f
+        @Volatile private var activeStylusRawY = 0f
+
+        fun effectiveRawX(ev: MotionEvent): Float = if (activeStylusDispatching) activeStylusRawX else ev.rawX
+        fun effectiveRawY(ev: MotionEvent): Float = if (activeStylusDispatching) activeStylusRawY else ev.rawY
+
         const val BEAM_AUTO_RECEIVE_FRESH_WINDOW_MS = 10_000L
         const val BEAM_AUTO_RECEIVE_MIN_BYTES = 1024L
 

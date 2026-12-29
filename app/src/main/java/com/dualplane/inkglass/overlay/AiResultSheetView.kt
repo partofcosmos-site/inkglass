@@ -172,10 +172,10 @@ class AiResultSheetView(
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = ev.rawX
-                    downRawY = ev.rawY
-                    lastRawX = ev.rawX
-                    lastRawY = ev.rawY
+                    downRawX = DualWindowOverlayHost.effectiveRawX(ev)
+                    downRawY = DualWindowOverlayHost.effectiveRawY(ev)
+                    lastRawX = DualWindowOverlayHost.effectiveRawX(ev)
+                    lastRawY = DualWindowOverlayHost.effectiveRawY(ev)
                     val pos = onDragStart?.invoke()
                     if (pos != null) {
                         startWinX = pos.first
@@ -186,8 +186,8 @@ class AiResultSheetView(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (isTouchInScrollOrInteractiveChild(downRawX, downRawY)) return false
-                    val dx = ev.rawX - downRawX
-                    val dy = ev.rawY - downRawY
+                    val dx = DualWindowOverlayHost.effectiveRawX(ev) - downRawX
+                    val dy = DualWindowOverlayHost.effectiveRawY(ev) - downRawY
                     if (hypot(dx.toDouble(), dy.toDouble()) > dragSlopPx) {
                         dragging = true
                         parent?.requestDisallowInterceptTouchEvent(true)
@@ -206,10 +206,10 @@ class AiResultSheetView(
         override fun onTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = ev.rawX
-                    downRawY = ev.rawY
-                    lastRawX = ev.rawX
-                    lastRawY = ev.rawY
+                    downRawX = DualWindowOverlayHost.effectiveRawX(ev)
+                    downRawY = DualWindowOverlayHost.effectiveRawY(ev)
+                    lastRawX = DualWindowOverlayHost.effectiveRawX(ev)
+                    lastRawY = DualWindowOverlayHost.effectiveRawY(ev)
                     val pos = onDragStart?.invoke()
                     if (pos != null) {
                         startWinX = pos.first
@@ -220,10 +220,10 @@ class AiResultSheetView(
                 MotionEvent.ACTION_MOVE -> {
                     val moveCb = onDragMove
                     if (moveCb != null) {
-                        moveCb.invoke(startWinX, startWinY, (ev.rawX - downRawX).toInt(), (ev.rawY - downRawY).toInt())
+                        moveCb.invoke(startWinX, startWinY, (DualWindowOverlayHost.effectiveRawX(ev) - downRawX).toInt(), (DualWindowOverlayHost.effectiveRawY(ev) - downRawY).toInt())
                     } else {
-                        val dx = (ev.rawX - lastRawX).toInt()
-                        val dy = (ev.rawY - lastRawY).toInt()
+                        val dx = (DualWindowOverlayHost.effectiveRawX(ev) - lastRawX).toInt()
+                        val dy = (DualWindowOverlayHost.effectiveRawY(ev) - lastRawY).toInt()
                         if (dx != 0 || dy != 0) {
                             onDragBy?.invoke(dx, dy)
                             lastRawX += dx
@@ -302,7 +302,7 @@ class AiResultSheetView(
 
         // Sleek centered top grab zone (drag to move, swipe down >56dp to dismiss!)
         val grabZone = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (20 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (26 * dp).toInt())
             addView(View(context).apply {
                 background = GradientDrawable().apply {
                     setColor(0x55FFFFFF)
@@ -986,13 +986,14 @@ class AiResultSheetView(
         var lastY = 0f
         var dragging = false
         val slopPx = 5f * dp
-        v.setOnTouchListener { _, ev ->
+        v.setOnTouchListener { view, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX
-                    downY = ev.rawY
-                    lastX = ev.rawX
-                    lastY = ev.rawY
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    downX = DualWindowOverlayHost.effectiveRawX(ev)
+                    downY = DualWindowOverlayHost.effectiveRawY(ev)
+                    lastX = DualWindowOverlayHost.effectiveRawX(ev)
+                    lastY = DualWindowOverlayHost.effectiveRawY(ev)
                     val pos = onDragStart?.invoke()
                     if (pos != null) {
                         startWinX = pos.first
@@ -1003,8 +1004,8 @@ class AiResultSheetView(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val totalDx = ev.rawX - downX
-                    val totalDy = ev.rawY - downY
+                    val totalDx = DualWindowOverlayHost.effectiveRawX(ev) - downX
+                    val totalDy = DualWindowOverlayHost.effectiveRawY(ev) - downY
                     if (!dragging && hypot(totalDx.toDouble(), totalDy.toDouble()) > slopPx) {
                         dragging = true
                     }
@@ -1013,8 +1014,8 @@ class AiResultSheetView(
                         if (moveCb != null) {
                             moveCb.invoke(startWinX, startWinY, totalDx.toInt(), totalDy.toInt())
                         } else {
-                            val dx = (ev.rawX - lastX).toInt()
-                            val dy = (ev.rawY - lastY).toInt()
+                            val dx = (DualWindowOverlayHost.effectiveRawX(ev) - lastX).toInt()
+                            val dy = (DualWindowOverlayHost.effectiveRawY(ev) - lastY).toInt()
                             if (dx != 0 || dy != 0) {
                                 onDragBy?.invoke(dx, dy)
                                 lastX += dx
@@ -1055,10 +1056,10 @@ class AiResultSheetView(
         v.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX
-                    downY = ev.rawY
-                    lastX = ev.rawX
-                    lastY = ev.rawY
+                    downX = DualWindowOverlayHost.effectiveRawX(ev)
+                    downY = DualWindowOverlayHost.effectiveRawY(ev)
+                    lastX = DualWindowOverlayHost.effectiveRawX(ev)
+                    lastY = DualWindowOverlayHost.effectiveRawY(ev)
                     val pos = onDragStart?.invoke()
                     if (pos != null) {
                         startWinX = pos.first
@@ -1070,8 +1071,8 @@ class AiResultSheetView(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val totalDx = ev.rawX - downX
-                    val totalDy = ev.rawY - downY
+                    val totalDx = DualWindowOverlayHost.effectiveRawX(ev) - downX
+                    val totalDy = DualWindowOverlayHost.effectiveRawY(ev) - downY
                     if (!moved && hypot(totalDx.toDouble(), totalDy.toDouble()) > slopPx) {
                         moved = true
                         v.removeCallbacks(longPressRunnable)
@@ -1081,8 +1082,8 @@ class AiResultSheetView(
                         if (moveCb != null) {
                             moveCb.invoke(startWinX, startWinY, totalDx.toInt(), totalDy.toInt())
                         } else {
-                            val dx = (ev.rawX - lastX).toInt()
-                            val dy = (ev.rawY - lastY).toInt()
+                            val dx = (DualWindowOverlayHost.effectiveRawX(ev) - lastX).toInt()
+                            val dy = (DualWindowOverlayHost.effectiveRawY(ev) - lastY).toInt()
                             if (dx != 0 || dy != 0) {
                                 onDragBy?.invoke(dx, dy)
                                 lastX += dx
