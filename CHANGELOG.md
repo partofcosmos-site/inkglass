@@ -2,6 +2,35 @@
 
 All notable changes to **InkGlass** live here.
 
+## [14.7.3] - 2026-12-27
+### Added & Fixed
+- **Shizuku S Pen Evdev Hover Double-Click (`ShizukuSpenEvdevMonitor`):** Added remote `getevent` monitoring over Shizuku+ (versionCode `62`) to toggle Writing ↔ Standby on hover double-click, using the 0-arg `ShizukuRemoteProcess.waitFor()` signature, trusting `Settings.System.putInt` return values without stale `NameValueCache` readback, and tracking/reaping the remote `getevent` PID cleanly when the overlay closes.
+
+## [14.7.2] - 2026-12-27
+### Fixed
+- **OS-Level Samsung Air Command Suppression:** Suppresses `air_cmd_with_pen_button` via Shizuku (trusting `exit_code=0` without stale `NameValueCache` readback) and fixes hover double-click toggle state handling.
+
+## [14.7.1] - 2026-12-27
+### Fixed
+- **Beam Auto-Receive Anti-Hijack & Air Command Grace Window:** Prevented stale Beam photos from hijacking Volume-key opens and added a 600ms Air Command grace window with auto-dismiss during S Pen double-click.
+
+## [14.7.0] - 2026-12-27
+### Added
+- **Beam Parallel Failover & Specialized AI Pipelines:** Added parallel InkBeam relay failover (handling nullable `lastBeamConnected`), strict public/private relay separation, specialized AI mode pipelines, and freeform floating AI handoff clamped inside symmetric screen margins.
+
+## [14.6.0 - 14.6.1] - 2026-12-27
+### Added & Fixed
+- **S Pen Edition:** Native S Pen coexistence, zero-conflict mode-switch gestures (`SMART_HYBRID` default), and instant Press-2 double-click handling to avoid Air Command hijacks.
+
+## [14.5.0 - 14.5.2] - 2026-12-26
+### Added & Fixed
+- **Live Screen Eyedropper & Palette Engine (`EyedropperLoupeView`):** Sample colors straight from screen content with color variation/palette controls.
+- **S Pen Popup Routing & AI Model Cascade:** Added universal S Pen click/drag/hover routing across all secondary popups, S Pen-draggable AI popup, InkBeam Studio UI polish, and replaced retired `gemini-2.5` models with the live-verified Gemini 3.5/3.8/4 cascade.
+
+## [14.2.0 - 14.4.0] - 2026-12-25
+### Changed
+- Iterated on tablet accidental-erasure guards and segment-crossing Scribble-to-Erase (`v14.2.0`–`v14.3.0`), then disabled Scribble-to-Erase in `v14.4.0` while keeping the S Pen barrel-button and manual eraser.
+
 ## [12.3.0] - 2026-12-21
 ### Added ? InkBeam Instant Cross-Device Photo & Screenshot Sharing
 - **Zero-Flicker Android Share Target (`InkGlassBeamActivity.kt`, `AndroidManifest.xml`):** Share any screenshot, Photo Editor crop, or gallery image -> tap **"Beam to InkGlass"** to compress (`<=1920px` JPEG) and push in `<250ms` without leaving your video or switching apps.
