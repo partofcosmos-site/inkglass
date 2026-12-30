@@ -1,6 +1,8 @@
 package com.dualplane.inkglass
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.os.UserManager
 import com.dualplane.inkglass.ai.PersonalKeyVault
 
 /**
@@ -42,8 +44,19 @@ object InkSettings {
     private const val KEY_SUPPRESS_AIR_CMD = "suppress_air_cmd_active_v1472"
     private const val KEY_AIR_CMD_SAVED_PREV = "air_cmd_saved_prev_v1472"
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun isUserUnlocked(context: Context): Boolean {
+        val um = context.applicationContext.getSystemService(Context.USER_SERVICE) as? UserManager
+        return um?.isUserUnlocked ?: true
+    }
+
+    private fun prefs(context: Context): SharedPreferences {
+        val appCtx = context.applicationContext
+        if (!isUserUnlocked(appCtx)) {
+            return appCtx.createDeviceProtectedStorageContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        }
+        return appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
 
     fun isVolChordEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_VOL_CHORD, true)

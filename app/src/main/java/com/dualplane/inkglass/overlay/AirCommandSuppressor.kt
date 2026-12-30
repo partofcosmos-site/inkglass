@@ -91,8 +91,10 @@ object AirCommandSuppressor {
         } else false
     }.getOrDefault(false)
 
-    fun isCurrentlySuppressed(context: Context): Boolean =
-        InkSettings.getSavedAirCommandPrev(context) >= 0
+    fun isCurrentlySuppressed(context: Context): Boolean {
+        if (!InkSettings.isUserUnlocked(context)) return false
+        return InkSettings.getSavedAirCommandPrev(context) >= 0
+    }
 
     fun suppressIfEnabled(context: Context, hasHardwareStylus: Boolean) {
         val appCtx = context.applicationContext
@@ -149,6 +151,10 @@ object AirCommandSuppressor {
     }
 
     fun recoverIfOrphaned(context: Context, overlayActive: Boolean) {
+        if (!InkSettings.isUserUnlocked(context)) {
+            Log.i(TAG, "deferring_air_cmd_recovery_until_user_unlocked")
+            return
+        }
         if (!overlayActive && isCurrentlySuppressed(context)) {
             Log.i(TAG, "recovering_orphaned_air_cmd_setting")
             restoreIfSuppressed(context)
