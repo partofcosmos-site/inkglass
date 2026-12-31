@@ -10,15 +10,15 @@ A small screen drawing overlay for Android 12-17 written in Kotlin and native An
 
 It draws over other apps without taking over `MediaProjection`, so Samsung Screen Recorder still works normally while you write.
 
-## Installing the Public APK (v14.10.0)
+## Installing the Public APK (v14.11.0)
 
 Every public release is now signed with a persistent release keystore and verified with `apksigner` in GitHub Actions, so future updates install cleanly over older versions without "App not installed" signature conflicts.
 
-Download `InkGlass-arm64-v8a-release.apk` for modern 64-bit phones and tablets (Galaxy S/M/Tab, Pixel, OnePlus), or `InkGlass-universal-release.apk` if you are on an emulator or another CPU architecture. If you previously installed an older pre-v14.9.0 debug-signed public APK, uninstall that old debug build once before installing v14.10.0.
+Download `InkGlass-arm64-v8a-release.apk` for modern 64-bit phones and tablets (Galaxy S/M/Tab, Pixel, OnePlus), or `InkGlass-universal-release.apk` if you are on an emulator or another CPU architecture. If you previously installed an older pre-v14.9.0 debug-signed public APK, uninstall that old debug build once before installing v14.11.0.
 
 All drawing tools, Zoom-Box, Eyedropper, PDF export, S Pen hover toggle, and InkBeam work 100% offline with zero API keys required.
 
-## Features (v14.10.0)
+## Features (v14.11.0)
 
 ### Opening it without a floating orb
 - Vol Up + Vol Down chord (<140ms): Press both volume keys together to toggle InkGlass anywhere. Normal single presses pass through.
@@ -29,6 +29,7 @@ All drawing tools, Zoom-Box, Eyedropper, PDF export, S Pen hover toggle, and Ink
 ### Zoom-Box, Color Studio and Precision Tools
 - Zoom-Box for phone math: Tap `ZOOM` on row 2 for a 3x magnified strip that scales strokes into the box above and auto-advances past 72% width, with Android 13+ `MotionEvent.FLAG_CANCELED` palm rejection.
 - Live Screen Eyedropper and Palette Engine: Sample colors straight from screen content through a floating loupe with color variations and palette controls.
+- 1-tap Screen + Ink save, Lecture PDF and Samsung Notes: Tap Save on row 1 to capture the live screen plus your ink, then tap `+ PDF` to append pages to a disk-backed Lecture PDF (0 MB kept in RAM between slides; long-press Save to export) or `+ NOTES` to add straight into an existing Samsung Notes notebook.
 - Multi-page sheets and Hide Ink: Keep multiple vector pages (`< P1/N >` + `+ PAGE`), export non-blank pages to PDF, hide ink with touch passthrough, and drag or tuck the dock to a screen edge.
 
 ### InkBeam Cross-Device Sharing and Optional Circle-to-Solve AI

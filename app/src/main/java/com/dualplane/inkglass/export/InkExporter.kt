@@ -3,6 +3,7 @@ package com.dualplane.inkglass.export
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -421,6 +422,34 @@ object InkExporter {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
+        }
+    }
+
+    private const val SAMSUNG_NOTES_PKG = "com.samsung.android.app.notes"
+    private const val SAMSUNG_NOTES_PICKER = "com.samsung.android.app.notes.memolist.MemoPickerActivity"
+
+    fun isSamsungNotesInstalled(context: Context): Boolean = runCatching {
+        context.packageManager.getPackageInfo(SAMSUNG_NOTES_PKG, 0)
+        true
+    }.getOrDefault(false)
+
+    /**
+     * Opens Samsung Notes' native "Add to existing note" picker (MemoPickerActivity) directly
+     * for an image or PDF URI, falling back to Android's standard share sheet on other devices.
+     */
+    fun sendToSamsungNotes(context: Context, uri: Uri, mimeType: String = "image/png") {
+        val launched = runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                component = ComponentName(SAMSUNG_NOTES_PKG, SAMSUNG_NOTES_PICKER)
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            shareUri(context, uri, mimeType)
         }
     }
 

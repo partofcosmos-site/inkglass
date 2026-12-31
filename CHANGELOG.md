@@ -2,6 +2,12 @@
 
 All notable changes to **InkGlass** live here.
 
+## [14.11.0] - 2026-12-31
+### Added
+- Zero-RAM persistent Lecture PDF (`LecturePdfStore.kt`, versionCode 67): Tap `+ PDF` on the capture bar after saving a Screen + Ink shot to append it as a compressed JPEG to disk (`filesDir/lecture_pdf_pages/`) with 0 MB retained in RAM across slides. Long-press Save to stream pages 1-by-1 into a single PDF in `Documents/InkGlass`.
+- 1-tap Samsung Notes "Add to existing note" (`InkExporter.sendToSamsungNotes`): Added `+ NOTES` on the capture bar targeting `com.samsung.android.app.notes/.memolist.MemoPickerActivity` for both images and PDFs, with automatic fallback to Android's share sheet on non-Samsung devices.
+- Robolectric unit test (`InkGlassV1411LectureExportTest.kt`): Verifies disk append, streaming PDF build, and cleanup.
+
 ## [14.10.0] - 2026-12-31
 ### Added
 - Zero-dependency self-hosted InkBeam v3 relay (`worker/inkbeam_relay.py`, versionCode 66): Pure Python 3 stdlib relay (`python worker/inkbeam_relay.py`) implementing `/inkglass/beam/meta`, `/inkglass/beam/push`, `/inkglass/beam/latest`, and `/inkglass/beam/clear` in memory with a 12 MB safety cap and automatic LAN IP printout so public users can run cross-device InkBeam on their own Wi-Fi without cloud accounts or extra packages.

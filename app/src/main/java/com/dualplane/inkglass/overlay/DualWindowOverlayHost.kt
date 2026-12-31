@@ -30,6 +30,7 @@ import android.widget.TextView
 import com.dualplane.inkglass.beam.InkBeamClient
 import com.dualplane.inkglass.export.ExportResult
 import com.dualplane.inkglass.export.InkExporter
+import com.dualplane.inkglass.export.LecturePdfStore
 import com.dualplane.inkglass.ink.BrushType
 import com.dualplane.inkglass.ink.InkCanvasView
 import com.dualplane.inkglass.ink.InkSheetStore
@@ -2583,6 +2584,14 @@ class DualWindowOverlayHost(
     }
 
     private fun triggerExportAllPagesPdf() {
+        val lectureCount = LecturePdfStore.pageCount(uiContext)
+        if (lectureCount > 0) {
+            canvasView.triggerShutterFlash()
+            LecturePdfStore.exportLecturePdfAsync(uiContext, clearAfterExport = false) { res ->
+                showCaptureHud(res)
+            }
+            return
+        }
         val pages = getAllPagesForCurrentScope()
         if (pages.all { it.isEmpty() }) {
             showCaptureHud(ExportResult(false, "All pages are blank", "Write on at least one page first"))
@@ -2700,6 +2709,30 @@ class DualWindowOverlayHost(
             }
 
             result.contentUri?.let { uri ->
+                if (result.mimeType.startsWith("image/")) {
+                    val snapCount = LecturePdfStore.pageCount(uiContext)
+                    val pdfLabel = if (snapCount > 0) "+ PDF ($snapCount)" else "+ PDF"
+                    addHudBtn(pdfLabel, 0xFF10B981.toInt(), 0xFF040812.toInt()) {
+                        hideCaptureHud()
+                        LecturePdfStore.appendUriPageAsync(uiContext, uri) { ok, total, err ->
+                            if (ok) {
+                                showStatusBanner(
+                                    "Added to Lecture PDF ($total p)",
+                                    "Long-press Save when ready to build PDF",
+                                    durationMs = 2600L
+                                )
+                            } else {
+                                showCaptureHud(ExportResult(false, "Could not add page", err ?: "Append failed"))
+                            }
+                        }
+                    }
+                }
+                if (InkExporter.isSamsungNotesInstalled(uiContext)) {
+                    addHudBtn("+ NOTES", 0xFFF59E0B.toInt(), 0xFF040812.toInt()) {
+                        hideCaptureHud()
+                        InkExporter.sendToSamsungNotes(uiContext, uri, result.mimeType)
+                    }
+                }
                 addHudBtn("SHARE", 0xFF38BDF8.toInt(), 0xFF040812.toInt()) {
                     hideCaptureHud()
                     InkExporter.shareUri(uiContext, uri, result.mimeType)
