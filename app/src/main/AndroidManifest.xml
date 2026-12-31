@@ -35,7 +35,8 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:excludeFromRecents="false">
+            android:excludeFromRecents="false"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -51,7 +52,8 @@
             android:theme="@android:style/Theme.NoDisplay"
             android:taskAffinity=""
             android:excludeFromRecents="true"
-            android:noHistory="true">
+            android:noHistory="true"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -67,14 +69,16 @@
             android:taskAffinity=""
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
-            android:noHistory="true" />
+            android:noHistory="true" 
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender"/>
 
         <activity-alias
             android:name=".ToggleLauncherAlias"
             android:targetActivity=".overlay.InkGlassToggleActivity"
             android:exported="true"
             android:icon="@drawable/ic_tile_ink"
-            android:label="Toggle InkGlass">
+            android:label="Toggle InkGlass"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -93,14 +97,16 @@
             android:taskAffinity=""
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
-            android:noHistory="true" />
+            android:noHistory="true" 
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender"/>
 
         <activity-alias
             android:name=".CircleToSearchLauncherAlias"
             android:targetActivity=".overlay.CircleToSearchLaunchActivity"
             android:exported="true"
             android:icon="@drawable/ic_circle_to_search"
-            android:label="Circle to Search">
+            android:label="Circle to Search"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -228,7 +234,7 @@
             android:exported="true"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:screenOrientation="unspecified"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender" />
         <!-- Standalone Android 12-17 Live Screen Eyedropper fallback (when AccessibilityService is disabled) -->
         <activity
             android:name=".overlay.EyedropperProjectionActivity"
@@ -236,7 +242,8 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:taskAffinity=""
             android:excludeFromRecents="true"
-            android:noHistory="true" />
+            android:noHistory="true" 
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender"/>
 
         <service
             android:name=".overlay.EyedropperProjectionService"
