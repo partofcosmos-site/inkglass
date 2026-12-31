@@ -29,7 +29,9 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import com.dualplane.inkglass.ai.InkAiClient
 import com.dualplane.inkglass.ai.PersonalKeyVault
+import com.dualplane.inkglass.beam.InkBeamClient
 import com.dualplane.inkglass.overlay.InkAccessibilityService
 import com.dualplane.inkglass.overlay.InkOverlayService
 import com.dualplane.inkglass.overlay.ObsidianGlass
@@ -457,16 +459,19 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(ObsidianGlass.TEXT_PRIMARY)
         })
-        aiTextCol.addView(TextView(this).apply {
+        val hasUserKey = InkSettings.getAiGeminiKey(this).isNotBlank() || InkSettings.getAiWorkerUrl(this).isNotBlank()
+        val aiStatusSubTv = TextView(this).apply {
             text = when {
                 PersonalKeyVault.hasGatewayConfigured() -> "\u25CF OmniRoute Gemini 4 live \u00B7 Gemini App + Live"
                 vaultKeys > 0 -> "\u25CF Personal Vault active ($vaultKeys keys) \u00B7 Fast KaTeX"
-                else -> "Configure an API key or Worker relay"
+                hasUserKey -> "\u25CF Custom AI key/relay saved \u00B7 Tap Config to test"
+                else -> "\u25CF Offline tools ready \u00B7 Add free Gemini key for AI"
             }
             textSize = 12f
-            setTextColor(if (PersonalKeyVault.hasGatewayConfigured() || vaultKeys > 0) ObsidianGlass.SEMANTIC_EMERALD else ObsidianGlass.TEXT_MUTED)
+            setTextColor(if (PersonalKeyVault.hasGatewayConfigured() || vaultKeys > 0 || hasUserKey) ObsidianGlass.SEMANTIC_EMERALD else ObsidianGlass.ACCENT_ICE)
             setPadding(0, (2 * dp).toInt(), 0, 0)
-        })
+        }
+        aiTextCol.addView(aiStatusSubTv)
         aiHeaderRow.addView(aiTextCol)
 
         val advancedDrawer = LinearLayout(this).apply {
@@ -526,9 +531,107 @@ class MainActivity : Activity() {
                 Toast.makeText(this@MainActivity, "AI settings saved locally", Toast.LENGTH_SHORT).show()
             }
         }
+        val etBeamRelay = makeStyledInput(
+            hintText = "InkBeam relay URL (e.g. http://192.168.1.5:18802)",
+            initial = InkSettings.getBeamRelayUrl(this),
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            dp = dp
+        )
+        val diagStatusTv = TextView(this).apply {
+            text = ""
+            textSize = 11.5f
+            setTextColor(ObsidianGlass.TEXT_MUTED)
+            visibility = View.GONE
+            setPadding(0, (6 * dp).toInt(), 0, (2 * dp).toInt())
+        }
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() }
+        }
+        fun makeDrawerBtn(label: String, accent: Int, onTap: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setTextColor(accent)
+                background = ObsidianGlass.surface(dp, ObsidianGlass.BG_ELEVATED, ObsidianGlass.BORDER_SUBTLE, 10f, 1f)
+                setPadding((8 * dp).toInt(), (9 * dp).toInt(), (8 * dp).toInt(), (9 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                ObsidianGlass.attachTactilePress(this, radiusDp = 10f)
+                setOnClickListener { onTap() }
+            }
+        }
+        val btnGetKey = makeDrawerBtn("Free Key \u2197", ObsidianGlass.ACCENT_ICE) {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
+            }
+        }
+        val btnTestAi = makeDrawerBtn("Test AI", ObsidianGlass.SEMANTIC_EMERALD) {
+            val k = etGeminiKey.text?.toString().orEmpty().trim()
+            val w = etWorkerUrl.text?.toString().orEmpty().trim()
+            InkSettings.setAiGeminiKey(this@MainActivity, k)
+            InkSettings.setAiWorkerUrl(this@MainActivity, w)
+            diagStatusTv.visibility = View.VISIBLE
+            diagStatusTv.setTextColor(ObsidianGlass.TEXT_MUTED)
+            diagStatusTv.text = "Testing AI connection..."
+            InkAiClient.testConnectionAsync(this@MainActivity, k, w) { ok, _, detail ->
+                diagStatusTv.setTextColor(if (ok) ObsidianGlass.SEMANTIC_EMERALD else 0xFFF87171.toInt())
+                diagStatusTv.text = (if (ok) "\u25CF " else "\u2715 ") + detail
+                if (ok) {
+                    aiStatusSubTv.text = "\u25CF " + detail
+                    aiStatusSubTv.setTextColor(ObsidianGlass.SEMANTIC_EMERALD)
+                }
+            }
+        }
+        val btnTestBeam = makeDrawerBtn("Test Beam", 0xFFFDE68A.toInt()) {
+            val r = etBeamRelay.text?.toString().orEmpty().trim()
+            InkSettings.setBeamRelayUrl(this@MainActivity, r)
+            InkBeamClient.resetCachedTransport()
+            diagStatusTv.visibility = View.VISIBLE
+            diagStatusTv.setTextColor(ObsidianGlass.TEXT_MUTED)
+            diagStatusTv.text = "Probing InkBeam relay..."
+            Thread {
+                val res = InkBeamClient.probeStatus(this@MainActivity)
+                runOnUiThread {
+                    val ok = res.state == InkBeamClient.ConnState.CONNECTED
+                    diagStatusTv.setTextColor(if (ok) ObsidianGlass.SEMANTIC_EMERALD else 0xFFF87171.toInt())
+                    diagStatusTv.text = if (ok) {
+                        "\u25CF Beam ${res.transportLabel} connected (${res.latencyMs}ms)"
+                    } else {
+                        "\u2715 ${res.errorReason}"
+                    }
+                }
+            }.start()
+        }
+        actionRow.addView(btnGetKey)
+        actionRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams((6 * dp).toInt(), 1) })
+        actionRow.addView(btnTestAi)
+        actionRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams((6 * dp).toInt(), 1) })
+        actionRow.addView(btnTestBeam)
+
+        btnSaveAi.setOnClickListener {
+            InkSettings.setAiGeminiKey(this@MainActivity, etGeminiKey.text?.toString().orEmpty())
+            InkSettings.setAiWorkerUrl(this@MainActivity, etWorkerUrl.text?.toString().orEmpty())
+            InkSettings.setBeamRelayUrl(this@MainActivity, etBeamRelay.text?.toString().orEmpty())
+            InkBeamClient.resetCachedTransport()
+            val savedNow = InkSettings.getAiGeminiKey(this@MainActivity).isNotBlank() || InkSettings.getAiWorkerUrl(this@MainActivity).isNotBlank()
+            if (savedNow && vaultKeys == 0 && !PersonalKeyVault.hasGatewayConfigured()) {
+                aiStatusSubTv.text = "\u25CF Custom AI key/relay saved \u00B7 Tap Test AI"
+                aiStatusSubTv.setTextColor(ObsidianGlass.SEMANTIC_EMERALD)
+            }
+            Toast.makeText(this@MainActivity, "AI & InkBeam settings saved locally", Toast.LENGTH_SHORT).show()
+        }
+
         advancedDrawer.addView(etGeminiKey)
         advancedDrawer.addView(etWorkerUrl)
+        advancedDrawer.addView(etBeamRelay)
         advancedDrawer.addView(btnSaveAi)
+        advancedDrawer.addView(actionRow)
+        advancedDrawer.addView(diagStatusTv)
         aiCard.addView(advancedDrawer)
         root.addView(aiCard)
 

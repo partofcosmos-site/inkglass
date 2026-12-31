@@ -217,6 +217,93 @@ object InkAiClient {
         return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
     }
 
+    /**
+     * Zero-token live connection check for Public & Personal setups.
+     * Pings Google AI Studio (/v1beta/models) or custom Cloudflare Worker (GET /)
+     * and returns exact status + latency on the main thread.
+     */
+    fun testConnectionAsync(
+        context: Context,
+        apiKeyOverride: String = "",
+        workerUrlOverride: String = "",
+        onResult: (ok: Boolean, latencyMs: Long, detail: String) -> Unit
+    ) {
+        val key = apiKeyOverride.trim().ifBlank { InkSettings.getAiGeminiKey(context).trim() }
+            .ifBlank { PersonalKeyVault.getKeys().firstOrNull().orEmpty() }
+        val worker = workerUrlOverride.trim().ifBlank { InkSettings.getAiWorkerUrl(context).trim() }
+            .ifBlank { PersonalKeyVault.getPersonalWorkerUrl() }
+        if (key.isBlank() && worker.isBlank()) {
+            mainHandler.post {
+                onResult(false, 0L, "Add a free Gemini API key or Worker URL first")
+            }
+            return
+        }
+        executor.execute {
+            val t0 = System.currentTimeMillis()
+            if (key.isNotBlank()) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=$key")
+                    conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 6000
+                        readTimeout = 6000
+                        useCaches = false
+                        setRequestProperty("Connection", "close")
+                    }
+                    val code = conn.responseCode
+                    val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                    if (code in 200..299) {
+                        mainHandler.post { onResult(true, dt, "Connected · Gemini AI Studio (${dt}ms)") }
+                        return@execute
+                    } else if (worker.isBlank()) {
+                        val hint = when (code) {
+                            400, 403 -> "Invalid or restricted Gemini API key (HTTP $code)"
+                            429 -> "Gemini key rate-limited (HTTP 429)"
+                            else -> "Gemini API returned HTTP $code"
+                        }
+                        mainHandler.post { onResult(false, dt, hint) }
+                        return@execute
+                    }
+                } catch (t: Throwable) {
+                    if (worker.isBlank()) {
+                        val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                        mainHandler.post { onResult(false, dt, redactSecrets(t.message ?: "Network error")) }
+                        return@execute
+                    }
+                } finally {
+                    runCatching { conn?.disconnect() }
+                }
+            }
+            if (worker.isNotBlank()) {
+                var conn: HttpURLConnection? = null
+                val t1 = System.currentTimeMillis()
+                try {
+                    val norm = if (worker.startsWith("http://", true) || worker.startsWith("https://", true)) worker else "https://$worker"
+                    conn = (URL(norm).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 6000
+                        readTimeout = 6000
+                        useCaches = false
+                        setRequestProperty("Connection", "close")
+                    }
+                    val code = conn.responseCode
+                    val dt = (System.currentTimeMillis() - t1).coerceAtLeast(1L)
+                    if (code in 200..299) {
+                        mainHandler.post { onResult(true, dt, "Connected · Worker Relay (${dt}ms)") }
+                    } else {
+                        mainHandler.post { onResult(false, dt, "Worker returned HTTP $code") }
+                    }
+                } catch (t: Throwable) {
+                    val dt = (System.currentTimeMillis() - t1).coerceAtLeast(1L)
+                    mainHandler.post { onResult(false, dt, redactSecrets(t.message ?: "Worker unreachable")) }
+                } finally {
+                    runCatching { conn?.disconnect() }
+                }
+            }
+        }
+    }
+
     fun formatReadableMath(raw: String): String =
         MathMarkdownFormatter.toReadablePlainText(raw, preserveRawLatex = false)
 

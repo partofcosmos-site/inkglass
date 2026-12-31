@@ -21,8 +21,8 @@ android {
         applicationId = "com.dualplane.inkglass"
         minSdk = 31
         targetSdk = 36
-        versionCode = 64
-        versionName = "14.8.1"
+        versionCode = 65
+        versionName = "14.9.0"
     }
 
     buildFeatures {
@@ -53,12 +53,24 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("KEYSTORE_PATH")?.trim().orEmpty()
+            if (ksPath.isNotEmpty() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
     splits {
         abi {
             isEnable = true
             reset()
             include("arm64-v8a")
-            isUniversalApk = false
+            isUniversalApk = true
         }
     }
 
@@ -71,7 +83,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            val relCfg = signingConfigs.findByName("release")
+            signingConfig = if (relCfg?.storeFile?.exists() == true) relCfg else signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false

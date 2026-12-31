@@ -2,6 +2,20 @@
 
 All notable changes to **InkGlass** live here.
 
+## [14.9.0] - 2026-12-31
+### Added & Fixed
+- Persistent public release signing (versionCode 65): Replaced ephemeral GitHub Actions debug signing with a persistent release keystore in CI and added `apksigner verify --print-certs` verification so public APK upgrades install cleanly over older releases without "App not installed" signature conflicts.
+- Universal + arm64-v8a APK builds: Enabled `isUniversalApk = true` alongside the lean `arm64-v8a` split so both modern 64-bit devices and emulators/other ABIs install cleanly.
+- Public Edition onboarding and live diagnostics (`MainActivity.kt`, `InkAiClient.kt`): Added clear `Offline tools ready` status, a 1-tap `Free Key ?` shortcut to Google AI Studio, a zero-token `Test AI` live connection check, and an `InkBeam` custom relay URL field with live `Test Beam` probing.
+
+## [14.8.1] - 2026-12-30
+### Fixed
+- Direct Boot safety (versionCode 64): Guarded `InkSettings` preference reads and `AirCommandSuppressor` recovery until `UserManager.isUserUnlocked` so pre-unlock boot events never crash or corrupt state.
+
+## [14.8.0] - 2026-12-30
+### Fixed
+- S Pen overlay drag jitter-lock and Beam Obsidian Hardware Console polish (versionCode 63): Eliminated S Pen overlay drag jitter-lock and cleaned up the Beam console UI.
+
 ## [14.7.3] - 2026-12-27
 ### Added & Fixed
 - **Shizuku S Pen Evdev Hover Double-Click (`ShizukuSpenEvdevMonitor`):** Added remote `getevent` monitoring over Shizuku+ (versionCode `62`) to toggle Writing ↔ Standby on hover double-click, using the 0-arg `ShizukuRemoteProcess.waitFor()` signature, trusting `Settings.System.putInt` return values without stale `NameValueCache` readback, and tracking/reaping the remote `getevent` PID cleanly when the overlay closes.
