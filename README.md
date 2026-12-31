@@ -10,15 +10,15 @@ A small screen drawing overlay for Android 12-17 written in Kotlin and native An
 
 It draws over other apps without taking over `MediaProjection`, so Samsung Screen Recorder still works normally while you write.
 
-## Installing the Public APK (v14.9.0)
+## Installing the Public APK (v14.10.0)
 
 Every public release is now signed with a persistent release keystore and verified with `apksigner` in GitHub Actions, so future updates install cleanly over older versions without "App not installed" signature conflicts.
 
-Download `InkGlass-arm64-v8a-release.apk` for modern 64-bit phones and tablets (Galaxy S/M/Tab, Pixel, OnePlus), or `InkGlass-universal-release.apk` if you are on an emulator or another CPU architecture. If you previously installed an older pre-v14.9.0 debug-signed public APK, uninstall that old debug build once before installing v14.9.0.
+Download `InkGlass-arm64-v8a-release.apk` for modern 64-bit phones and tablets (Galaxy S/M/Tab, Pixel, OnePlus), or `InkGlass-universal-release.apk` if you are on an emulator or another CPU architecture. If you previously installed an older pre-v14.9.0 debug-signed public APK, uninstall that old debug build once before installing v14.10.0.
 
 All drawing tools, Zoom-Box, Eyedropper, PDF export, S Pen hover toggle, and InkBeam work 100% offline with zero API keys required.
 
-## Features (v14.9.0)
+## Features (v14.10.0)
 
 ### Opening it without a floating orb
 - Vol Up + Vol Down chord (<140ms): Press both volume keys together to toggle InkGlass anywhere. Normal single presses pass through.
@@ -32,7 +32,7 @@ All drawing tools, Zoom-Box, Eyedropper, PDF export, S Pen hover toggle, and Ink
 - Multi-page sheets and Hide Ink: Keep multiple vector pages (`< P1/N >` + `+ PAGE`), export non-blank pages to PDF, hide ink with touch passthrough, and drag or tuck the dock to a screen edge.
 
 ### InkBeam Cross-Device Sharing and Optional Circle-to-Solve AI
-- InkBeam: Share screenshots straight into InkGlass as an on-canvas backdrop using parallel relay failover, with strict public/private relay separation, persisted `lastLoadedBeamId`, and freshness/size gates so stale beams never hijack Volume-key opens. Public Edition includes a custom InkBeam relay URL field and a live `Test Beam` button in Config.
+- InkBeam: Share screenshots straight into InkGlass as an on-canvas backdrop using parallel relay failover, with strict public/private relay separation, persisted `lastLoadedBeamId`, and freshness/size gates so stale beams never hijack Volume-key opens. Public Edition includes a custom InkBeam relay URL field, a live `Test Beam` button in Config, and a zero-dependency self-hosted relay (`python worker/inkbeam_relay.py`) you can run on any laptop or Termux device on your Wi-Fi.
 - Optional Circle-to-Solve AI: Circle a problem and tap `AI` on row 2 to stream step-by-step responses (`Solve`, `Explain`, `Check`, `OCR`) with specialized mode pipelines, S Pen-draggable floating popups, freeform handoff clamped to symmetric screen margins, and optional Android `TextToSpeech`.
 - Public Edition onboarding: Open `Config` to tap `Free Key ↗` (opens Google AI Studio) and run `Test AI` (a zero-token live check) before closing setup, or deploy `worker/inkglass-ai-worker.js` to Cloudflare Workers (`@cf/google/gemma-4-26b-a4b-it`). Keys stay on the device.
 

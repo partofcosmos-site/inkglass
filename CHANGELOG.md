@@ -2,6 +2,11 @@
 
 All notable changes to **InkGlass** live here.
 
+## [14.10.0] - 2026-12-31
+### Added
+- Zero-dependency self-hosted InkBeam v3 relay (`worker/inkbeam_relay.py`, versionCode 66): Pure Python 3 stdlib relay (`python worker/inkbeam_relay.py`) implementing `/inkglass/beam/meta`, `/inkglass/beam/push`, `/inkglass/beam/latest`, and `/inkglass/beam/clear` in memory with a 12 MB safety cap and automatic LAN IP printout so public users can run cross-device InkBeam on their own Wi-Fi without cloud accounts or extra packages.
+- Public transport unit tests (`InkGlassV1410PublicTest.kt`): Added JUnit coverage for InkBeam URL normalization, transport classification, and self-hosted relay JSON parsing.
+
 ## [14.9.0] - 2026-12-31
 ### Added & Fixed
 - Persistent public release signing (versionCode 65): Replaced ephemeral GitHub Actions debug signing with a persistent release keystore in CI and added `apksigner verify --print-certs` verification so public APK upgrades install cleanly over older releases without "App not installed" signature conflicts.
