@@ -49,6 +49,16 @@ object OverlayCoexistenceProtocol {
         "xyz.inspoapps.spenpro"
     )
 
+    /** DRM/FLAG_SECURE learning apps whose video players drop bare-finger touches flagged FLAG_WINDOW_IS_PARTIALLY_OBSCURED. */
+    private val TRUSTED_PASSTHROUGH_PACKAGES = setOf(
+        "com.vedantu.app"
+    )
+
+    fun needsTrustedPassthrough(pkgName: String?): Boolean {
+        val pkg = pkgName?.trim()?.lowercase().orEmpty()
+        return pkg.isNotEmpty() && pkg in TRUSTED_PASSTHROUGH_PACKAGES
+    }
+
     fun isNativeSpenSystemWindow(pkgName: String?): Boolean {
         val pkg = pkgName?.trim()?.lowercase().orEmpty()
         return pkg.isNotEmpty() && pkg in NATIVE_SPEN_SYSTEM_PACKAGES

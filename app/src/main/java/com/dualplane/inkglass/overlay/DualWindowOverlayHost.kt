@@ -83,6 +83,12 @@ class DualWindowOverlayHost(
     }.getOrElse { context }
 
     private val wm = uiContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val a11yWm: WindowManager? =
+        if (context is android.accessibilityservice.AccessibilityService) {
+            context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        } else null
+    private var activeCanvasWm: WindowManager = wm
+    private var canvasUsingTrustedA11yType = false
     private val dp = uiContext.resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
     private val screenLoc = IntArray(2)
@@ -560,7 +566,9 @@ class DualWindowOverlayHost(
         undoChip.isToolEnabled = false
         redoChip.isToolEnabled = false
 
-        wm.addView(canvasContainer, canvasParams)
+        activeCanvasWm = wm
+        canvasUsingTrustedA11yType = false
+        activeCanvasWm.addView(canvasContainer, canvasParams)
         wm.addView(toolbarView, toolbarParams)
         isAttached = true
         registerDisplayTeardownGuard()
@@ -623,7 +631,9 @@ class DualWindowOverlayHost(
         eyedropperOverlay = null
         runCatching { beamIo.shutdownNow() }
         runCatching { wm.removeViewImmediate(toolbarView) }
-        runCatching { wm.removeViewImmediate(canvasContainer) }
+        runCatching { activeCanvasWm.removeViewImmediate(canvasContainer) }
+        activeCanvasWm = wm
+        canvasUsingTrustedA11yType = false
         isAttached = false
     }
 
@@ -730,8 +740,8 @@ class DualWindowOverlayHost(
         isPassthrough = !touchable
         val blurEnabled = Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
         canvasParams.flags = rebuildCanvasFlags(touchable = touchable, blurActive = frostedLevel > 0 && blurEnabled)
-        canvasParams.alpha = OverlayCoexistenceProtocol.passthroughAlphaFor(windowType, touchable)
-        wm.updateViewLayout(canvasContainer, canvasParams)
+        canvasParams.alpha = OverlayCoexistenceProtocol.passthroughAlphaFor(canvasParams.type, touchable)
+        activeCanvasWm.updateViewLayout(canvasContainer, canvasParams)
         syncModePill()
         onPassthroughModeChanged?.invoke(isPassthrough, isGlassPad)
     }
@@ -818,7 +828,7 @@ class DualWindowOverlayHost(
         } else if (!isPassthrough) {
             canvasParams.flags = canvasParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         }
-        runCatching { wm.updateViewLayout(canvasContainer, canvasParams) }
+        runCatching { activeCanvasWm.updateViewLayout(canvasContainer, canvasParams) }
     }
 
     fun toggleQuickEraserFromEdge() {
@@ -969,7 +979,7 @@ class DualWindowOverlayHost(
             canvasParams.height = canvasParams.height.coerceIn(minH, boundsH)
             canvasParams.x = canvasParams.x.coerceIn(0, (boundsW - canvasParams.width).coerceAtLeast(0))
             canvasParams.y = canvasParams.y.coerceIn(0, (boundsH - canvasParams.height).coerceAtLeast(0))
-            runCatching { wm.updateViewLayout(canvasContainer, canvasParams) }
+            runCatching { activeCanvasWm.updateViewLayout(canvasContainer, canvasParams) }
         }
     }
 
@@ -1223,7 +1233,7 @@ class DualWindowOverlayHost(
                         val b = wm.currentWindowMetrics.bounds
                         canvasParams.x = (startX + (ev.rawX - downX).toInt()).coerceIn(0, (b.width() - canvasParams.width).coerceAtLeast(0))
                         canvasParams.y = (startY + (ev.rawY - downY).toInt()).coerceIn(0, (b.height() - canvasParams.height).coerceAtLeast(0))
-                        wm.updateViewLayout(canvasContainer, canvasParams)
+                        activeCanvasWm.updateViewLayout(canvasContainer, canvasParams)
                         true
                     }
                     else -> false
@@ -1258,7 +1268,7 @@ class DualWindowOverlayHost(
                         val minH = (160 * dp).toInt()
                         canvasParams.width = (startW + (ev.rawX - downX).toInt()).coerceIn(minW, b.width())
                         canvasParams.height = (startH + (ev.rawY - downY).toInt()).coerceIn(minH, b.height())
-                        wm.updateViewLayout(canvasContainer, canvasParams)
+                        activeCanvasWm.updateViewLayout(canvasContainer, canvasParams)
                         true
                     }
                     else -> false
@@ -2434,8 +2444,8 @@ class DualWindowOverlayHost(
         canvasParams.x = updated.x
         canvasParams.y = updated.y
         canvasParams.flags = updated.flags
-        canvasParams.alpha = updated.alpha
-        wm.updateViewLayout(canvasContainer, canvasParams)
+        canvasParams.alpha = OverlayCoexistenceProtocol.passthroughAlphaFor(canvasParams.type, touchable = !isPassthrough)
+        activeCanvasWm.updateViewLayout(canvasContainer, canvasParams)
         padChip.icon = if (isGlassPad) IconChipView.IconType.GLASS_PAD else IconChipView.IconType.FULL_SCREEN
         padChip.isToolActive = isGlassPad
         syncModePill()
@@ -2496,7 +2506,7 @@ class DualWindowOverlayHost(
                 blurActive = blurPx > 0 && blurEnabled
             )
             canvasParams.blurBehindRadius = if (blurEnabled) blurPx else 0
-            if (isAttached) wm.updateViewLayout(canvasContainer, canvasParams)
+            if (isAttached) activeCanvasWm.updateViewLayout(canvasContainer, canvasParams)
         }
     }
 
@@ -2520,8 +2530,38 @@ class DualWindowOverlayHost(
         }
     }
 
+    private fun syncCanvasWindowTypeForForegroundApp(pkg: String) {
+        if (!isAttached || isGlassPad || a11yWm == null) return
+        if (windowType != WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) return
+        val wantTrusted = OverlayCoexistenceProtocol.needsTrustedPassthrough(pkg)
+        if (wantTrusted == canvasUsingTrustedA11yType) return
+        handler.post {
+            if (!isAttached || isGlassPad || wantTrusted == canvasUsingTrustedA11yType) return@post
+            val targetType = if (wantTrusted) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else windowType
+            val targetWm = if (wantTrusted) a11yWm else wm
+            val prevWm = activeCanvasWm
+            val prevType = canvasParams.type
+            runCatching { prevWm.removeViewImmediate(canvasContainer) }
+            canvasParams.type = targetType
+            canvasParams.alpha = OverlayCoexistenceProtocol.passthroughAlphaFor(targetType, touchable = !isPassthrough)
+            val reattached = runCatching {
+                targetWm.addView(canvasContainer, canvasParams)
+                true
+            }.getOrDefault(false)
+            if (reattached) {
+                activeCanvasWm = targetWm
+                canvasUsingTrustedA11yType = wantTrusted
+            } else {
+                canvasParams.type = prevType
+                canvasParams.alpha = OverlayCoexistenceProtocol.passthroughAlphaFor(prevType, touchable = !isPassthrough)
+                runCatching { prevWm.addView(canvasContainer, canvasParams) }
+            }
+        }
+    }
+
     fun onForegroundAppChanged(pkg: String) {
         currentForegroundPkg = pkg
+        syncCanvasWindowTypeForForegroundApp(pkg)
         if (!appPinEnabled || !isAttached) return
         handler.post { switchScopeTo(pkg) }
     }
