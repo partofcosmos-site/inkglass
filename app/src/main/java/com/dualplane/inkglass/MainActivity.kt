@@ -232,7 +232,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(ObsidianGlass.TEXT_PRIMARY)
-                background = ObsidianGlass.surface(dp, 0x261F6FEB, 0x80388BFD, 10f, 1f)
+                background = ObsidianGlass.surface(dp, 0x261F6FEB, 0x80388BFD.toInt(), 10f, 1f)
                 setPadding((8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt())
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = (8 * dp).toInt()
