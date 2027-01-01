@@ -32,6 +32,7 @@ import android.widget.Toast
 import com.dualplane.inkglass.ai.InkAiClient
 import com.dualplane.inkglass.ai.PersonalKeyVault
 import com.dualplane.inkglass.beam.InkBeamClient
+import com.dualplane.inkglass.export.RecallClient
 import com.dualplane.inkglass.overlay.InkAccessibilityService
 import com.dualplane.inkglass.overlay.InkOverlayService
 import com.dualplane.inkglass.overlay.ObsidianGlass
@@ -173,6 +174,95 @@ class MainActivity : Activity() {
         bentoRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams((12 * dp).toInt(), 1) })
         bentoRow.addView(glassPadTile)
         root.addView(bentoRow)
+
+        // === 10-MIN PHONE REPLAY CARD (auto-shows only when local recall daemon is live) ===
+        val recallCard = makeSectionCard(dp, bottomMarginDp = 14f).apply {
+            visibility = View.GONE
+        }
+        val recallHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        recallHeader.addView(TextView(this).apply {
+            text = "10-MIN REPLAY"
+            textSize = 10.5f
+            letterSpacing = 0.08f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(ObsidianGlass.TEXT_MUTED)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val recallMeta = TextView(this).apply {
+            text = "Checking..."
+            textSize = 10.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(ObsidianGlass.SEMANTIC_EMERALD)
+            background = ObsidianGlass.surface(dp, 0x1A34D399, 0x4434D399, 999f, 1f)
+            setPadding((8 * dp).toInt(), (3 * dp).toInt(), (8 * dp).toInt(), (3 * dp).toInt())
+        }
+        recallHeader.addView(recallMeta)
+        recallCard.addView(recallHeader)
+
+        val recallSub = TextView(this).apply {
+            text = "Tap a window to save to Gallery (Movies/DualPlane) and open in Video Player."
+            textSize = 12f
+            setTextColor(ObsidianGlass.TEXT_SECONDARY)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }
+        recallCard.addView(recallSub)
+
+        val recallBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val windows = listOf(30 to "30s", 120 to "2m", 300 to "5m", 600 to "10m")
+        windows.forEachIndexed { idx, (sec, label) ->
+            val btn = TextView(this).apply {
+                text = label
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(ObsidianGlass.TEXT_PRIMARY)
+                background = ObsidianGlass.surface(dp, 0x261F6FEB, 0x80388BFD, 10f, 1f)
+                setPadding((8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = (8 * dp).toInt()
+                }
+                setOnClickListener {
+                    recallSub.text = "Exporting last $label clip..."
+                    RecallClient.exportAndOpenAsync(this@MainActivity, sec) { res ->
+                        if (res.ok) {
+                            val mb = String.format(java.util.Locale.US, "%.1f MB", res.sizeBytes / (1024.0 * 1024.0))
+                            recallSub.text = "Saved $label clip ($mb) to Movies/DualPlane"
+                        } else {
+                            recallSub.text = "Replay failed: ${res.error ?: "daemon busy"}"
+                            Toast.makeText(this@MainActivity, res.error ?: "Replay failed", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            recallBtnRow.addView(btn)
+        }
+        recallCard.addView(recallBtnRow)
+        root.addView(recallCard)
+
+        RecallClient.checkStatusAsync { st ->
+            if (st.online) {
+                recallCard.visibility = View.VISIBLE
+                val mins = st.coverageSec / 60
+                val secs = st.coverageSec % 60
+                recallMeta.text = String.format(java.util.Locale.US, "%dm %02ds ready", mins, secs)
+            }
+        }
 
         // === SYSTEM READINESS CARD ===
         val statusCard = makeSectionCard(dp, bottomMarginDp = 14f)

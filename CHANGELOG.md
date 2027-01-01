@@ -2,6 +2,10 @@
 
 All notable changes to **InkGlass** live here.
 
+## [14.12.0] - 2027-01-01
+- Added **10-Min Replay** card (`RecallClient.kt`) in `MainActivity` that automatically detects an active on-device rolling video recall daemon (`127.0.0.1:18781`), shows live buffered coverage, and exports `30s` / `2m` / `5m` / `10m` `.mp4` clips directly into `Movies/DualPlane` (Gallery-indexed) and opens them in the native Video Player. Stays completely hidden on devices without a local recall daemon.
+- Added Robolectric unit test `InkGlassV1412RecallTest` verifying status and export JSON parsing.
+
 ## [14.11.0] - 2026-12-31
 ### Added
 - Zero-RAM persistent Lecture PDF (`LecturePdfStore.kt`, versionCode 67): Tap `+ PDF` on the capture bar after saving a Screen + Ink shot to append it as a compressed JPEG to disk (`filesDir/lecture_pdf_pages/`) with 0 MB retained in RAM across slides. Long-press Save to stream pages 1-by-1 into a single PDF in `Documents/InkGlass`.
